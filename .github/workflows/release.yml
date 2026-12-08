@@ -44,11 +44,11 @@ jobs:
           - profile: youhua_pt1570_h10_cu_2p5g
             display: youhua-pt1570-h10-cu
           - profile: tianyi_tyfza1_2p5g
-            display: tianyi-tyfza1-2p5g
+            display: tianyi-tyfza1-2.5g
           - profile: tianyi_tyfza1_4ge
             display: tianyi-tyfza1-4ge
           - profile: tianyi_tyfza1_2p5g_asic
-            display: tianyi-tyfza1-2p5g-asic
+            display: tianyi-tyfza1-2.5g-asic
           - profile: tianyi_tyfza1_4ge_asic
             display: tianyi-tyfza1-4ge-asic
           - profile: youhua_pt1570_r10_4ge
@@ -201,9 +201,9 @@ jobs:
             | Youhua PT1500-H10 (2.5G) | youhua-pt1500-h10 |
             | Youhua PT1500-H01 (2.5G) | youhua-pt1500-h01 |
             | Youhua PT1570-H10-CU (2.5G) | youhua-pt1570-h10-cu |
-            | Tianyi TYFZA1 (2.5G) | tianyi_tyfza1-2p5g |
-            | Tianyi TYFZA1 (4GE) | tianyi_tyfza1-4ge |
-            | Tianyi TYFZA1 (2.5G ASIC) | tianyi_tyfza1-2p5g-asic |
+            | Tianyi TYFZA1 (2.5G) | tianyi-tyfza1-2.5g |
+            | Tianyi TYFZA1 (4GE) | tianyi-tyfza1-4ge |
+            | Tianyi TYFZA1 (2.5G ASIC) | tianyi-tyfza1-2.5g-asic |
             | Tianyi TYFZA1 (4GE ASIC) | tianyi_tyfza1-4ge-asic |
             | Youhua PT1570-R10 (4GE) | youhua-pt1570-r10 |
 
