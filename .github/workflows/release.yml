@@ -38,11 +38,11 @@ jobs:
       matrix:
         include:
           - profile: youhua_pt1500_h10_2p5g
-            display: youhua-pt1500-h10-2p5g
+            display: youhua-pt1500-h10
           - profile: youhua_pt1500_h01_2p5g
-            display: youhua-pt1500-h01-2p5g
+            display: youhua-pt1500-h01
           - profile: youhua_pt1570_h10_cu_2p5g
-            display: youhua-pt1570-h10-cu-2p5g
+            display: youhua-pt1570-h10-cu
           - profile: tianyi_tyfza1_2p5g
             display: tianyi-tyfza1-2p5g
           - profile: tianyi_tyfza1_4ge
@@ -52,7 +52,7 @@ jobs:
           - profile: tianyi_tyfza1_4ge_asic
             display: tianyi-tyfza1-4ge-asic
           - profile: youhua_pt1570_r10_4ge
-            display: youhua-pt1570-r10-4ge
+            display: youhua-pt1570-r10
 
     steps:
       - name: Checkout
@@ -198,14 +198,14 @@ jobs:
 
             | 设备 | 文件前缀 |
             |---|---|
-            | Youhua PT1500-H10 (2.5G) | youhua_pt1500-h10-2p5g |
-            | Youhua PT1500-H01 (2.5G) | youhua_pt1500-h01-2p5g |
-            | Youhua PT1570-H10-CU (2.5G) | youhua_pt1570-h10-cu-2p5g |
+            | Youhua PT1500-H10 (2.5G) | youhua-pt1500-h10 |
+            | Youhua PT1500-H01 (2.5G) | youhua-pt1500-h01 |
+            | Youhua PT1570-H10-CU (2.5G) | youhua-pt1570-h10-cu |
             | Tianyi TYFZA1 (2.5G) | tianyi_tyfza1-2p5g |
             | Tianyi TYFZA1 (4GE) | tianyi_tyfza1-4ge |
             | Tianyi TYFZA1 (2.5G ASIC) | tianyi_tyfza1-2p5g-asic |
             | Tianyi TYFZA1 (4GE ASIC) | tianyi_tyfza1-4ge-asic |
-            | Youhua PT1570-R10 (4GE) | youhua_pt1570-r10-4ge |
+            | Youhua PT1570-R10 (4GE) | youhua-pt1570-r10 |
 
             - `*sysupgrade.itb` — 升级固件
             - `*recovery.itb` — 救砖/首次刷机固件（initramfs）
