@@ -110,6 +110,15 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      - name: Patch feed for clang 20 (upstream fix pending)
+        run: |
+          # clang 20 新增的 -Wunterminated-string-initialization 会把刻意不带 NUL
+          # 的 16 字符 hex 查找表判为错误。该数组仅按下标(0-15)取值、无 sizeof 依赖，
+          # 扩为 [17] 补隐式 NUL 即可，查表行为不变。上游修复后可移除本步骤。
+          sed -i 's/static const char hex\[16\] = "0123456789abcdef";/static const char hex[17] = "0123456789abcdef";/' \
+            feeds/rtl9617c/rtl9617c-pe-offload/firmware/pe-main.c
+          grep -n "static const char hex" feeds/rtl9617c/rtl9617c-pe-offload/firmware/pe-main.c
+
       - name: Generate per-device config
         run: |
           cat > .config <<EOF
