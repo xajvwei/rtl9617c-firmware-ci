@@ -135,7 +135,20 @@ jobs:
           CCACHE_COMPRESSION: zstd
           CCACHE_MAXSIZE: 2G
         run: |
-          make -j$(nproc) || make -j1 V=s
+          set -o pipefail
+          make -j$(nproc) 2>&1 | tee build.log || \
+          make -j1 V=s 2>&1 | tee build.log
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: buildlogs-${{ matrix.display }}
+          path: |
+            build.log
+            logs/
+          retention-days: 7
+          if-no-files-found: warn
 
       - name: Collect per-device artifacts
         run: |
