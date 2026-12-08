@@ -46,11 +46,11 @@ jobs:
           - profile: tianyi_tyfza1_2p5g
             display: tianyi-tyfza1-2.5g
           - profile: tianyi_tyfza1_4ge
-            display: tianyi-tyfza1-4ge
+            display: tianyi-tyfza1-ge
           - profile: tianyi_tyfza1_2p5g_asic
             display: tianyi-tyfza1-2.5g-asic
           - profile: tianyi_tyfza1_4ge_asic
-            display: tianyi-tyfza1-4ge-asic
+            display: tianyi-tyfza1-ge-asic
           - profile: youhua_pt1570_r10_4ge
             display: youhua-pt1570-r10
 
@@ -202,9 +202,9 @@ jobs:
             | Youhua PT1500-H01 (2.5G) | youhua-pt1500-h01 |
             | Youhua PT1570-H10-CU (2.5G) | youhua-pt1570-h10-cu |
             | Tianyi TYFZA1 (2.5G) | tianyi-tyfza1-2.5g |
-            | Tianyi TYFZA1 (4GE) | tianyi-tyfza1-4ge |
+            | Tianyi TYFZA1 (4GE) | tianyi-tyfza1-ge |
             | Tianyi TYFZA1 (2.5G ASIC) | tianyi-tyfza1-2.5g-asic |
-            | Tianyi TYFZA1 (4GE ASIC) | tianyi_tyfza1-4ge-asic |
+            | Tianyi TYFZA1 (4GE ASIC) | tianyi-tyfza1-ge-asic |
             | Youhua PT1570-R10 (4GE) | youhua-pt1570-r10 |
 
             - `*sysupgrade.itb` — 升级固件
