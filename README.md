@@ -27,10 +27,11 @@
 
 前往 [Releases](https://github.com/yangyhua/rtl9617c-firmware-ci/releases) 页面：
 
-- **`Snapshot <日期>`（预发布）**：每日自动构建的最新固件，文件名格式
-  `immortalwrt-<YYMMDD>-rtl9617c-generic-<设备>-squashfs-sysupgrade.itb`，
-  同一天内多次构建覆盖更新，始终保持当天最新
-- **`v*` tag Release（正式版）**：推送 `v` 开头的 tag 触发构建并发布的固定版本
+- **`v*` tag Release（正式版）**：推送 `v` 开头的 tag 触发构建并发布
+- **`Dev Build <日期>`（预发布）**：Actions 页手动触发构建并发布，tag 编号 `dev-<YYMMDD>`，同天构建覆盖更新
+
+固件文件名带日期编号：`immortalwrt-<YYMMDD>-rtl9617c-generic-<设备>-squashfs-sysupgrade.itb`。
+master 推送（含每日上游同步）只做编译验证，产物以 artifact 形式保留 7 天，不发布 Release。
 
 每个 Release 包含：
 
@@ -45,8 +46,8 @@
 
 | 工作流 | 触发 | 作用 |
 |---|---|---|
-| `Build Firmware Release` | master 推送 / `v*` tag / 手动 | 8 设备矩阵编译；master 推送发布每日 Snapshot，tag 发布正式版 |
-| `Sync Upstream` | 每天 UTC 02:00 / 手动 | merge 上游 crysister master，冲突时中止并报错；同步后自动触发编译 |
+| `Build Firmware Release` | master 推送 / `v*` tag / 手动 | 8 设备矩阵编译；master 推送（含上游同步后）仅做编译验证出 artifact，tag / 手动触发才发布 Release |
+| `Sync Upstream` | 每天 UTC 02:00 / 手动 | merge 上游 crysister master，冲突时中止并报错；同步后自动触发编译验证 |
 
 构建环境要点（`.github/workflows/release.yml`）：
 

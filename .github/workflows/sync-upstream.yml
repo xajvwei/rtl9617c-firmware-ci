@@ -7,15 +7,6 @@ on:
   schedule:
     - cron: '0 2 * * *'   # 每天 UTC 02:00（北京时间 10:00）
   workflow_dispatch:       # 手动触发
-    inputs:
-      build_after_sync:
-        description: '同步后是否触发编译'
-        required: false
-        default: 'true'
-        type: choice
-        options:
-          - 'true'
-          - 'false'
 
 permissions:
   contents: write
