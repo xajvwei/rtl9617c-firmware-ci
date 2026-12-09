@@ -1,93 +1,79 @@
-<img src="https://avatars.githubusercontent.com/u/53193414?s=200&v=4" alt="logo" width="200" height="200" align="right">
+# rtl9617c-firmware-ci
 
-# Project ImmortalWrt
+针对 Realtek **RTL9617C (Taurus)** PON SoC 设备的固件自动构建与发布仓库。
 
-ImmortalWrt is a fork of [OpenWrt](https://openwrt.org), with more packages ported, more devices supported, default optimized profiles and localization modifications for mainland China users.<br/>
-Compared to upstream, we allow to use (non-upstreamable) modifications/hacks to provide better feature/performance/support.
+本仓库 fork 自 [crysister/rtl9617c-immortalwrt](https://github.com/crysister/rtl9617c-immortalwrt)（基于 ImmortalWrt / Linux 6.18 的 RTL9617C target），在此基础上提供：
 
-Default login address: http://192.168.1.1 or http://immortalwrt.lan, username: __root__, password: _none_.
+- **每日自动同步上游**：每天定时 merge 上游 crysister master，保持代码最新
+- **全设备 CI 编译**：GitHub Actions 按 8 个设备型号矩阵并行构建
+- **按型号发布固件**：Release 中每个设备型号独立出包，文件名带日期编号
 
-## Download
-Built firmware images are available for many architectures and come with a package selection to be used as WiFi home router. To quickly find a factory image usable to migrate from a vendor stock firmware to ImmortalWrt, try the *Firmware Selector*.
+## 支持设备
 
-- [ImmortalWrt Firmware Selector](https://firmware-selector.immortalwrt.org/)
+| 设备 | 变体 | 包集 |
+|---|---|---|
+| Youhua PT1500-H10 | 2.5G | 公共 + FXS 语音 |
+| Youhua PT1500-H01 | 2.5G | 公共 |
+| Youhua PT1570-H10-CU | 2.5G | 公共 + WiFi |
+| Youhua PT1570-R10 | 4GE | 公共 + WiFi |
+| Tianyi TYFZA1 | 2.5G | 公共 + WiFi + FXS |
+| Tianyi TYFZA1 | 4GE | 公共 + WiFi + FXS |
+| Tianyi TYFZA1 | 2.5G ASIC | 公共 + WiFi + FXS |
+| Tianyi TYFZA1 | 4GE ASIC | 公共 + WiFi + FXS |
 
-If your device is supported, please follow the **Info** link to see install instructions or consult the support resources listed below.
+公共包集：`omcproxy`、`rtl9617c-pon-control`、`rtl9617c-pe-offload`；WiFi：`kmod-rtw89-8852ce` / `kmod-rtw89-8192xbe` / `kmod-rtl9617c-wfo`；语音：`kmod-rtl9617c-fxs` 等默认启用 LuCI。
 
-## Development
-To build your own firmware you need a GNU/Linux, BSD or macOS system (case sensitive filesystem required). Cygwin is unsupported because of the lack of a case sensitive file system.<br/>
+## 固件下载
 
-  ### Requirements
-  To build with this project, Debian 11 is preferred. And you need use the CPU based on AMD64 architecture, with at least 4GB RAM and 25 GB available disk space. Make sure the __Internet__ is accessible.
+前往 [Releases](https://github.com/yangyhua/rtl9617c-firmware-ci/releases) 页面：
 
-  The following tools are needed to compile ImmortalWrt, the package names vary between distributions.
+- **`Snapshot <日期>`（预发布）**：每日自动构建的最新固件，文件名格式
+  `immortalwrt-<YYMMDD>-rtl9617c-generic-<设备>-squashfs-sysupgrade.itb`，
+  同一天内多次构建覆盖更新，始终保持当天最新
+- **`v*` tag Release（正式版）**：推送 `v` 开头的 tag 触发构建并发布的固定版本
 
-  - Here is an example for Debian/Ubuntu users:<br/>
-    - Method 1:
-      <details>
-        <summary>Setup dependencies via APT</summary>
+每个 Release 包含：
 
-        ```bash
-        sudo apt update -y
-        sudo apt full-upgrade -y
-        sudo apt install -y ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
-          bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk gettext gcc-multilib \
-          g++-multilib git gnutls-dev gperf haveged help2man intltool lib32gcc-s1 libc6-dev-i386 libelf-dev \
-          libglib2.0-dev libgmp3-dev libltdl-dev libmpc-dev libmpfr-dev libncurses-dev libpython3-dev \
-          libreadline-dev libssl-dev libtool libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano \
-          ninja-build p7zip p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
-          python3-pyelftools qemu-utils re2c rsync scons squashfs-tools subversion swig texinfo uglifyjs \
-          upx-ucl unzip vim wget xmlto xxd zlib1g-dev zstd
-        ```
-      </details>
-    - Method 2:
-      ```bash
-      sudo bash -c 'bash <(curl -s https://build-scripts.immortalwrt.org/init_build_environment.sh)'
-      ```
+- `*sysupgrade.itb` — 升级固件（已刷过本系统时使用）
+- `*recovery.itb` — initramfs 救砖/首次刷机固件
+- `sha256sums` — SHA256 校验文件
+- `config-*.config` — 对应设备的完整编译配置
 
-  Note:
-  - Do everything as an unprivileged user, not root, without sudo.
-  - Using CPUs based on other architectures should be fine to compile ImmortalWrt, but more hacks are needed - No warranty at all.
-  - You must __not__ have spaces or non-ascii characters in PATH or in the work folders on the drive.
-  - If you're using Windows Subsystem for Linux (or WSL), removing Windows folders from PATH is required, please see [Build system setup WSL](https://openwrt.org/docs/guide-developer/build-system/wsl) documentation.
-  - Using macOS as the host build OS is __not__ recommended. No warranty at all. You can get tips from [Build system setup macOS](https://openwrt.org/docs/guide-developer/build-system/buildroot.exigence.macosx) documentation.
-  - For more details, please see [Build system setup](https://openwrt.org/docs/guide-developer/build-system/install-buildsystem) documentation.
+登录地址：`192.168.1.1` / `immortalwrt.lan`，用户 `root`，无密码。
 
-  ### Quickstart
-  1. Run `git clone -b <branch> --single-branch --filter=blob:none https://github.com/immortalwrt/immortalwrt` to clone the source code.
-  2. Run `cd immortalwrt` to enter source directory.
-  3. Run `./scripts/feeds update -a` to obtain all the latest package definitions defined in feeds.conf / feeds.conf.default
-  4. Run `./scripts/feeds install -a` to install symlinks for all obtained packages into package/feeds/
-  5. Run `make menuconfig` to select your preferred configuration for the toolchain, target system & firmware packages.
-  6. Run `make` to build your firmware. This will download all sources, build the cross-compile toolchain and then cross-compile the GNU/Linux kernel & all chosen applications for your target system.
+## CI 工作流
 
-  ### Related Repositories
-  The main repository uses multiple sub-repositories to manage packages of different categories. All packages are installed via the OpenWrt package manager called opkg. If you're looking to develop the web interface or port packages to ImmortalWrt, please find the fitting repository below.
-  - [LuCI Web Interface](https://github.com/immortalwrt/luci): Modern and modular interface to control the device via a web browser.
-  - [ImmortalWrt Packages](https://github.com/immortalwrt/packages): Community repository of ported packages.
-  - [OpenWrt Routing](https://github.com/openwrt/routing): Packages specifically focused on (mesh) routing.
-  - [OpenWrt Video](https://github.com/openwrt/video): Packages specifically focused on display servers and clients (Xorg and Wayland).
+| 工作流 | 触发 | 作用 |
+|---|---|---|
+| `Build Firmware Release` | master 推送 / `v*` tag / 手动 | 8 设备矩阵编译；master 推送发布每日 Snapshot，tag 发布正式版 |
+| `Sync Upstream` | 每天 UTC 02:00 / 手动 | merge 上游 crysister master，冲突时中止并报错；同步后自动触发编译 |
 
-## Support Information
-For a list of supported devices see the [OpenWrt Hardware Database](https://openwrt.org/supported_devices)
-  ### Documentation
-  - [Quick Start Guide](https://openwrt.org/docs/guide-quick-start/start)
-  - [User Guide](https://openwrt.org/docs/guide-user/start)
-  - [Developer Documentation](https://openwrt.org/docs/guide-developer/start)
-  - [Technical Reference](https://openwrt.org/docs/techref/start)
+构建环境要点（`.github/workflows/release.yml`）：
 
-  ### Support Community
-  - Support Chat: group [@ctcgfw_openwrt_discuss](https://t.me/ctcgfw_openwrt_discuss) on [Telegram](https://telegram.org/).
-  - Support Chat: group [#immortalwrt](https://matrix.to/#/#immortalwrt:matrix.org) on [Matrix](https://matrix.org/).
+- runner 固定 `ubuntu-24.04`，安装 `clang-18 / lld-18 / llvm-18`
+  （wfo / pe-offload 固件的 Makefile 优先选用带版本号工具，避免新版 lld 布局差异导致链接失败）
+- rustup + `aarch64-unknown-linux-musl` target（pon-omcid、openwrt-fttr）
+- ccache 缓存加速重复构建；编译失败自动上传 `buildlogs-*` artifact 供排查
 
-## License
-ImmortalWrt is licensed under [GPL-2.0-only](https://spdx.org/licenses/GPL-2.0-only.html).
+## 本地构建
 
-## Acknowledgements
-<table>
-  <tr>
-    <td><a href="https://dlercloud.com/"><img src="https://user-images.githubusercontent.com/22235437/111103249-f9ec6e00-8588-11eb-9bfc-67cc55574555.png" width="183" height="52" border="0" alt="Dler Cloud"></a></td>
-    <td><a href="https://www.jetbrains.com/"><img src="https://resources.jetbrains.com/storage/products/company/brand/logos/jb_square.png" width="120" height="120" border="0" alt="JetBrains Black Box Logo logo"></a></td>
-    <td><a href="https://sourceforge.net/"><img src="https://sourceforge.net/sflogo.php?type=17&group_id=3663829" alt="SourceForge" width=200></a></td>
-  </tr>
-</table>
+依赖与上游一致（Debian 11+ / Ubuntu 24.04，约 25 GB 磁盘）：
+
+```bash
+./scripts/feeds update -a && ./scripts/feeds install -a
+cat > .config <<EOF
+CONFIG_TARGET_rtl9617c=y
+CONFIG_TARGET_rtl9617c_generic=y
+CONFIG_TARGET_rtl9617c_generic_DEVICE_<设备profile>=y
+EOF
+make defconfig
+make -j$(nproc)
+```
+
+设备 profile 见 `target/linux/rtl9617c/image/Makefile`。输出位于
+`bin/targets/rtl9617c/generic/`。完整构建环境配置参考
+[上游 README](https://github.com/crysister/rtl9617c-immortalwrt#development)。
+
+## 许可
+
+与上游一致，遵循各组件原始许可（GPL-2.0-only 为主）。
