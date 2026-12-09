@@ -1,0 +1,81 @@
+name: Sync Upstream
+
+# 每天自动同步上游 crysister/rtl9617c-immortalwrt master 到本仓库。
+# 合并推送 master 后会自动触发 Build Firmware Release 工作流做编译验证
+# （分支推送只出 artifact、不发 Release）。
+on:
+  schedule:
+    - cron: '0 2 * * *'   # 每天 UTC 02:00（北京时间 10:00）
+  workflow_dispatch:       # 手动触发
+    inputs:
+      build_after_sync:
+        description: '同步后是否触发编译'
+        required: false
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-upstream
+  cancel-in-progress: false
+
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Configure git
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Add upstream remote
+        run: |
+          git remote add upstream https://github.com/crysister/rtl9617c-immortalwrt.git
+          git fetch upstream master
+
+      - name: Check for new upstream commits
+        id: check
+        run: |
+          COUNT=$(git rev-list --count master..upstream/master)
+          echo "upstream new commits: $COUNT"
+          if [ "$COUNT" -eq 0 ]; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            git log --oneline master..upstream/master | head -20
+          fi
+
+      - name: Merge upstream
+        id: merge
+        if: steps.check.outputs.changed == 'true'
+        run: |
+          if git merge --no-edit upstream/master; then
+            echo "merged=true" >> "$GITHUB_OUTPUT"
+          else
+            # 冲突时放弃合并，保持本地状态干净
+            git merge --abort
+            echo "merged=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Push synced master
+        if: steps.merge.outputs.merged == 'true'
+        run: git push origin master
+
+      - name: Report merge conflicts
+        if: steps.merge.outputs.merged == 'false'
+        run: |
+          echo "::error::上游存在冲突，自动合并失败。请手动处理："
+          echo "::error::git remote add upstream https://github.com/crysister/rtl9617c-immortalwrt.git && git fetch upstream master && git merge upstream/master"
+          exit 1

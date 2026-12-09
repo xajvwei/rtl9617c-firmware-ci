@@ -5,6 +5,8 @@ on:
   push:
     tags:
       - 'v*'
+    branches:
+      - master
   # 手动触发：可在 Actions 页面选择是否发布 Release
   workflow_dispatch:
     inputs:
