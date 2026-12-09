@@ -1,8 +1,8 @@
 name: Sync Upstream
 
 # 每天自动同步上游 crysister/rtl9617c-immortalwrt master 到本仓库。
-# 合并推送 master 后会自动触发 Build Firmware Release 工作流做编译验证
-# （分支推送只出 artifact、不发 Release）。
+# 合并推送 master 后会自动触发 Build Firmware Release 工作流：
+# 完整编译并发布以日期（YYMMDD）为版本号的正式 Release。
 on:
   schedule:
     - cron: '0 2 * * *'   # 每天 UTC 02:00（北京时间 10:00）

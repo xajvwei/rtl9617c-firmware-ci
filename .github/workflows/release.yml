@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       upload_release:
-        description: '构建完成后发布 Release（dev-build 预发布）'
+        description: '构建完成后发布正式 Release（日期版本号）'
         required: false
         default: 'true'
         type: choice
@@ -194,14 +194,13 @@ jobs:
     name: Publish Release
     needs: build
     runs-on: ubuntu-24.04
-    # 仅 v* tag（正式版）与手动 dispatch（upload_release=true，日期编号 dev 版）发布；
-    # master 推送（含上游同步）只做编译验证，不发布
+    # 所有成功构建均发布正式 Release（含每日同步触发的构建）；
+    # 手动 dispatch 且 upload_release=false 时仅验证不发布
     if: >-
       always() &&
       !cancelled() &&
       needs.build.result == 'success' &&
-      (startsWith(github.ref, 'refs/tags/v') ||
-       (github.event_name == 'workflow_dispatch' && inputs.upload_release == 'true'))
+      inputs.upload_release != 'false'
     steps:
       - name: Compute date stamp
         id: stamp
@@ -223,13 +222,14 @@ jobs:
       - name: Create Release
         uses: softprops/action-gh-release@v2
         with:
-          # v* tag → 正式发布（tag 名即 Release 名）；
-          # 手动 dispatch → 日期编号 dev 版（dev-261209），同天构建覆盖更新同一 Release
-          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('dev-{0}', steps.stamp.outputs.stamp) }}
-          name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('Dev Build {0}', steps.stamp.outputs.stamp) }}
+          # v* tag → tag 名即版本号；其余（master 推送/每日同步/手动 dispatch）
+          # → 日期版本号（261209 式 YYMMDD），同天构建覆盖更新同一 Release
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('{0}', steps.stamp.outputs.stamp) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('Release {0}', steps.stamp.outputs.stamp) }}
           body: |
             ## 固件下载
-            固件文件名格式：`immortalwrt-<日期YYMMDD>-rtl9617c-generic-<设备>-<类型>.itb`
+            版本号即构建日期（YYMMDD）。固件文件名格式：
+            `immortalwrt-<日期YYMMDD>-rtl9617c-generic-<设备>-<类型>.itb`
 
             | 设备 | 文件名中的设备标识 |
             |---|---|
@@ -246,7 +246,7 @@ jobs:
             - `*recovery.itb` — 救砖/首次刷机固件（initramfs）
             - `sha256sums` — 校验文件
             - `config-*.config` — 对应设备的完整编译配置
-          prerelease: ${{ !startsWith(github.ref, 'refs/tags/v') }}
+          prerelease: false
           files: |
             artifacts/*.itb
             artifacts/sha256sums

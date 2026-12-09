@@ -5,7 +5,7 @@
 本仓库 fork 自 [crysister/rtl9617c-immortalwrt](https://github.com/crysister/rtl9617c-immortalwrt)（基于 ImmortalWrt / Linux 6.18 的 RTL9617C target），在此基础上提供：
 
 - **每日自动同步上游**：每天定时 merge 上游 crysister master，保持代码最新
-- **全设备 CI 编译**：GitHub Actions 按 8 个设备型号矩阵并行构建
+- **每日自动构建发布**：上游有更新即自动编译，构建成功直接发布正式 Release
 - **按型号发布固件**：Release 中每个设备型号独立出包，文件名带日期编号
 
 ## 支持设备
@@ -27,11 +27,11 @@
 
 前往 [Releases](https://github.com/yangyhua/rtl9617c-firmware-ci/releases) 页面：
 
-- **`v*` tag Release（正式版）**：推送 `v` 开头的 tag 触发构建并发布
-- **`Dev Build <日期>`（预发布）**：Actions 页手动触发构建并发布，tag 编号 `dev-<YYMMDD>`，同天构建覆盖更新
+- **`Release <日期>`（正式版本）**：每日上游同步后自动构建发布，版本号即构建日期
+  （YYMMDD 格式，如 `261209`），同一天内多次构建覆盖更新同一 Release，始终保持最新
+- **`v*` tag Release**：手动打 `v` 开头的 tag 可发布固定版本号，便于锁版回退
 
 固件文件名带日期编号：`immortalwrt-<YYMMDD>-rtl9617c-generic-<设备>-squashfs-sysupgrade.itb`。
-master 推送（含每日上游同步）只做编译验证，产物以 artifact 形式保留 7 天，不发布 Release。
 
 每个 Release 包含：
 
@@ -46,8 +46,8 @@ master 推送（含每日上游同步）只做编译验证，产物以 artifact 
 
 | 工作流 | 触发 | 作用 |
 |---|---|---|
-| `Build Firmware Release` | master 推送 / `v*` tag / 手动 | 8 设备矩阵编译；master 推送（含上游同步后）仅做编译验证出 artifact，tag / 手动触发才发布 Release |
-| `Sync Upstream` | 每天 UTC 02:00 / 手动 | merge 上游 crysister master，冲突时中止并报错；同步后自动触发编译验证 |
+| `Build Firmware Release` | master 推送 / `v*` tag / 手动 | 8 设备矩阵编译并发布正式 Release（日期版本号；`v*` tag 用 tag 名） |
+| `Sync Upstream` | 每天 UTC 02:00 / 手动 | merge 上游 crysister master，冲突时中止并报错；同步后自动触发构建发布 |
 
 构建环境要点（`.github/workflows/release.yml`）：
 
