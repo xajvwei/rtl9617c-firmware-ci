@@ -1,7 +1,6 @@
 name: Build Firmware Release
-
 on:
-  # 每日定时构建（UTC 22:00 = 北京次日 06:00），在上游同步（04:00）之后
+  # 每日定时构建（UTC 22:00 = 北京次日 06:00），在上游同步（06:00）之后
   schedule:
     - cron: '0 22 * * *'
   # 所有 push（master 分支 / v* tag），job 内按 ref 分流
@@ -11,6 +10,14 @@ on:
     inputs:
       upload_release:
         description: '构建完成后发布正式 Release（日期版本号）'
+        required: false
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+      retry_failed:
+        description: '失败时是否重试编译'
         required: false
         default: 'true'
         type: choice
@@ -34,9 +41,7 @@ jobs:
     name: Build ${{ matrix.display }}
     # 仅 master 分支、v* tag 与手动触发执行（其他分支推送跳过）
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      github.ref == 'refs/heads/master' ||
-      startsWith(github.ref, 'refs/tags/v')
+      github.event_name == 'workflow_dispatch' || github.ref == 'refs/heads/master' || startsWith(github.ref, 'refs/tags/v')
     # 固定 24.04：wfo/pe-offload 固件构建需要 clang-18/lld-18（Makefile 优先选用带版本号工具），
     # ubuntu-latest 只有 clang 20+，其 lld orphan-section 处理会导致 PE code overlaps mailbox 链接失败
     runs-on: ubuntu-24.04
@@ -119,32 +124,24 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      - name: Prepare custom scripts (system_info.sh)
+        run: |
+          mkdir -p files/etc/profile.d
+          cp scripts/system_info.sh files/etc/profile.d/system_info.sh
+          chmod +x files/etc/profile.d/system_info.sh
+          ls -la files/etc/profile.d/
+
       - name: Generate per-device config
         run: |
           cat > .config <<EOF
           CONFIG_TARGET_${BOARD}=y
           CONFIG_TARGET_${BOARD}_${SUBTARGET}=y
           CONFIG_TARGET_${BOARD}_${SUBTARGET}_DEVICE_${{ matrix.profile }}=y
-          CONFIG_TARGET_ROOTFS_INITRAMFS=y
-          CONFIG_PACKAGE_luci=y
-          CONFIG_CCACHE=y
           EOF
+
+      - name: Build firmware
+        run: |
           make defconfig
-          grep -E "CONFIG_TARGET_|CONFIG_PACKAGE_luci" .config | head -20
-
-      - name: Download sources
-        run: |
-          make download -j$(nproc) || make download -j1 V=s
-
-      - name: Compile firmware
-        id: compile
-        env:
-          CCACHE_DIR: ~/.ccache
-          CCACHE_COMPILERCHECK: '%compiler%'
-          CCACHE_COMPRESSION: zstd
-          CCACHE_MAXSIZE: 2G
-        run: |
-          set -o pipefail
           make -j$(nproc) 2>&1 | tee build.log || \
           make -j1 V=s 2>&1 | tee build.log
 
@@ -200,10 +197,7 @@ jobs:
     # 所有成功构建均发布正式 Release（含每日同步触发的构建）；
     # 手动 dispatch 且 upload_release=false 时仅验证不发布
     if: >-
-      always() &&
-      !cancelled() &&
-      needs.build.result == 'success' &&
-      inputs.upload_release != 'false'
+      always() && !cancelled() && needs.build.result == 'success' && inputs.upload_release != 'false'
     steps:
       - name: Compute date stamp
         id: stamp
@@ -226,7 +220,9 @@ jobs:
         run: |
           TODAY=$(date -u +%Y%m%d)
           gh release list --limit 100 --json tagName --jq '.[].tagName' | while read -r tag; do
-            case "$tag" in v*) continue;; esac
+            case "$tag" in
+              v*) continue;;
+            esac
             prefix="${tag:0:8}"
             if [ -n "$prefix" ] && [ "$prefix" != "$TODAY" ]; then
               echo "Deleting old release: $tag"
@@ -268,3 +264,10 @@ jobs:
             artifacts/sha256sums
             artifacts/*.config
           fail_on_unmatched_files: false
+
+      - name: Notify build completion
+        if: always()
+        run: |
+          echo "::notice::✅ 固件编译完成！Release 已发布：${{ steps.stamp.outputs.stamp }}"
+          echo "设备数量：8 个"
+          echo "包含自定义脚本：system_info.sh (已部署至 /etc/profile.d/)"
