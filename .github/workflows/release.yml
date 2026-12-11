@@ -1,6 +1,9 @@
 name: Build Firmware Release
 
 on:
+  # 每日定时构建（UTC 22:00 = 北京次日 06:00），在上游同步（04:00）之后
+  schedule:
+    - cron: '0 22 * * *'
   # 所有 push（master 分支 / v* tag），job 内按 ref 分流
   push:
   # 手动触发：可在 Actions 页面选择是否发布 Release
@@ -165,7 +168,7 @@ jobs:
           cp -v ${TGT}/*sysupgrade.itb "$OUT/" 2>/dev/null || true
           cp -v ${TGT}/*recovery.itb "$OUT/" 2>/dev/null || true
           # 固件文件名插入日期编号（261209 式 YYMMDD）
-          STAMP=$(date -u +%y%m%d)
+          STAMP=$(date -u +%Y%m%d%H%M)
           for f in "$OUT"/*.itb; do
             [ -e "$f" ] || continue
             base=$(basename "$f")
@@ -204,7 +207,7 @@ jobs:
     steps:
       - name: Compute date stamp
         id: stamp
-        run: echo "stamp=$(date -u +%y%m%d)" >> "$GITHUB_OUTPUT"
+        run: echo "stamp=$(date -u +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
 
       - name: Download all artifacts
         uses: actions/download-artifact@v4
@@ -218,6 +221,19 @@ jobs:
           find . -maxdepth 1 -type f ! -name 'sha256sums' ! -name 'profiles.json' \
             ! -name '*.config' ! -name '*.log' -exec sha256sum {} \; > sha256sums
           ls -lh
+
+      - name: Delete previous day releases
+        run: |
+          TODAY=$(date -u +%Y%m%d)
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | while read -r tag; do
+            case "$tag" in v*) continue;; esac
+            prefix="${tag:0:8}"
+            if [ -n "$prefix" ] && [ "$prefix" != "$TODAY" ]; then
+              echo "Deleting old release: $tag"
+              gh release delete "$tag" --yes 2>/dev/null || true
+              git push --delete origin "$tag" 2>/dev/null || true
+            fi
+          done
 
       - name: Create Release
         uses: softprops/action-gh-release@v2
