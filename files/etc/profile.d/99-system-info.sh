@@ -1,17 +1,10 @@
 #!/bin/sh
+# 99-system-info.sh — 登陆 MOTD（已调整排版：统一两列对齐 + 运行时长显示）
+# 来源用户上传 system_info.sh，仅作排版与字段整理，不改数据采集逻辑。
 
-# 统一颜色（和你现在的风格一致）
-RED="\033[31m"
-GREEN="\033[32m"
-YELLOW="\033[33m"
-BLUE="\033[34m"
-PURPLE="\033[35m"
-CYAN="\033[36m"
-WHITE="\033[37m"
-BOLD="\033[1m"
-NC="\033[0m"
+RED="\033[31m"; GREEN="\033[32m"; YELLOW="\033[33m"; BLUE="\033[34m"
+PURPLE="\033[35m"; CYAN="\033[36m"; WHITE="\033[37m"; BOLD="\033[1m"; NC="\033[0m"
 
-# 颜色智能判断
 get_color() {
     pct=$1
     if [ $pct -lt 60 ]; then echo "$GREEN"
@@ -20,98 +13,99 @@ get_color() {
     fi
 }
 
-# ==================== 读取系统信息 ====================
-. /etc/openwrt_release
-welcome="$DISTRIB_DESCRIPTION"
+if [ -r /etc/openwrt_release ]; then . /etc/openwrt_release; fi
+welcome="${DISTRIB_DESCRIPTION:-OpenWrt}"
 
-# 内存信息
-memory_total=$(cat /proc/meminfo | awk '/^MemTotal:/ {print $2}')
-memory_free=$(cat /proc/meminfo | awk '/^MemFree:/ {print $2}')
-buffers=$(cat /proc/meminfo | awk '/^Buffers:/ {print $2}')
-cached=$(cat /proc/meminfo | awk '/^Cached:/ {print $2}')
-sreclaimable=$(cat /proc/meminfo | awk '/^SReclaimable:/ {print $2}')
-swap_total=$(cat /proc/meminfo | awk '/^SwapTotal:/ {print $2}')
-swap_free=$(cat /proc/meminfo | awk '/^SwapFree:/ {print $2}')
+memory_total=$(awk '/^MemTotal:/ {print $2}' /proc/meminfo)
+memory_free=$(awk '/^MemFree:/ {print $2}' /proc/meminfo)
+buffers=$(awk '/^Buffers:/ {print $2}' /proc/meminfo)
+cached=$(awk '/^Cached:/ {print $2}' /proc/meminfo)
+sreclaimable=$(awk '/^SReclaimable:/ {print $2}' /proc/meminfo)
+swap_total=$(awk '/^SwapTotal:/ {print $2}' /proc/meminfo)
+swap_free=$(awk '/^SwapFree:/ {print $2}' /proc/meminfo)
 
-# 计算内存使用率
 if [ "$memory_total" -gt 0 ]; then
     memory_usage=$(( (memory_total - memory_free - buffers - cached - sreclaimable) * 100 / memory_total ))
 else
     memory_usage=0
 fi
 
-# 计算Swap
 if [ "$swap_total" -gt 0 ]; then
     swap_mem=$(( (swap_total - swap_free) * 100 / swap_total ))
 else
     swap_mem=0
 fi
 
-# 其他信息
-usageof=$(df -h / | awk '/\// {print $(NF-1)}' | tr -d '%')
+usageof=$(df -h / 2>/dev/null | awk '/\// {print $(NF-1)}' | tr -d '%')
 load_average=$(awk '{print $1}' /proc/loadavg)
-time_cur=$(date)
-uptime=$(awk '{print int($1/86400)"天 "int(($1%86400)/3600)"小时 "int(($1%3600)/60)"分钟"}' /proc/uptime)
+time_cur=$(date '+%Y-%m-%d %a %H:%M:%S %Z')
 
-# 硬件信息
+# 运行时长（uptime 秒 → 天/小时/分）
+UP_SEC=$(awk '{print int($1)}' /proc/uptime)
+up_days=$(( UP_SEC / 86400 ))
+up_h=$(( (UP_SEC % 86400) / 3600 ))
+up_m=$(( (UP_SEC % 3600) / 60 ))
+if [ "$up_days" -gt 0 ]; then uptime="${up_days} 天 ${up_h} 小时 ${up_m} 分钟"
+elif [ "$up_h" -gt 0 ]; then uptime="${up_h} 小时 ${up_m} 分钟"
+else uptime="${up_m} 分钟"
+fi
+
 cpu_model=$(grep -m1 'model name' /proc/cpuinfo | cut -d: -f2 | sed -e 's/^ *//')
 mem_total_mb=$((memory_total / 1024))
-if grep -Eq "x86" /etc/openwrt_release ; then
+[ -z "$mem_total_mb" ] && mem_total_mb=0
+if [ -r /etc/openwrt_release ] && grep -Eq "x86" /etc/openwrt_release; then
     [ -d /sys/firmware/efi ] && target_arch="x86_64 - UEFI" || target_arch="x86_64 - BIOS"
 else
-    target_arch=$(grep "DISTRIB_ARCH=" /etc/openwrt_release | awk -F "'" '{print $2}')
+    target_arch=$(grep "DISTRIB_ARCH=" /etc/openwrt_release 2>/dev/null | awk -F "'" '{print $2}')
 fi
 firmware_ver=$(uname -r)
-overlay_used=$(df -h /overlay | awk '/overlay/ {print $3}')
-overlay_total=$(df -h /overlay | awk '/overlay/ {print $2}')
+overlay_used=$(df -h /overlay 2>/dev/null | awk '/overlay/ {print $3}')
+overlay_total=$(df -h /overlay 2>/dev/null | awk '/overlay/ {print $2}')
 
-# ==================== 网络接口流量统计（修复兼容版）====================
 net_info=""
-for iface in $(/sbin/ip -4 addr show | awk '/inet / && $2 !~ /127.0.0.1/ {print $NF}' 2>/dev/null); do
-    ip=$(/sbin/ip -4 addr show "$iface" | awk '/inet / {print substr($2, 1, index($2,"/")-1)}' 2>/dev/null)
+for iface in $(/sbin/ip -4 addr show 2>/dev/null | awk '/inet / && $2 !~ /127.0.0.1/ {print $NF}'); do
+    ip=$(/sbin/ip -4 addr show "$iface" 2>/dev/null | awk '/inet / {print substr($2, 1, index($2,"/")-1)}')
     rx=$(cat /sys/class/net/$iface/statistics/rx_bytes 2>/dev/null)
     tx=$(cat /sys/class/net/$iface/statistics/tx_bytes 2>/dev/null)
-
     rx_mb=$(awk -v b=$rx 'BEGIN{printf "%.2f", b/1024/1024}')
     tx_mb=$(awk -v b=$tx 'BEGIN{printf "%.2f", b/1024/1024}')
-
     line="$iface: $ip (↓$rx_mb MB / ↑$tx_mb MB)"
     net_info="$net_info$line\n"
 done
 
-# ==================== 输出界面 ====================
-#echo -e "\n${CYAN}${BOLD}=========================================================${NC}"
-#printf "  ${PURPLE}${BOLD}🚀  %-44s${NC}\n" "$welcome"
-echo -e "${CYAN}${BOLD}=========================================================${NC}"
+# ===== 输出界面：统一两列对齐（颜色必须在 printf 格式串里，由 printf 解释 \033）=====
+ROW() {
+    lbl="$1"; col="$2"; vcol="$3"; val="$4"
+    printf "  ${col}%-18s${NC} ${vcol}%s${NC}\n" "$lbl" "$val"
+}
 
-printf "  ${BLUE}🕒 系统时间:${NC}  ${WHITE}%-38s${NC}\n" "$time_cur"
-printf "  ${BLUE}⏱️  运行时间:${NC}  ${WHITE}%-38s${NC}\n" "$uptime"
-printf "  ${PURPLE}🖥️ CPU型号:${NC}  ${WHITE}%-38s${NC}\n" " $cpu_model"
-printf "  ${BLUE}🧠 总内存:${NC}    ${WHITE}%-38s${NC}\n" "${mem_total_mb}MB"
-printf "  ${BLUE}🎯 设备架构:${NC}  ${WHITE}%-38s${NC}\n" "$target_arch"
-printf "  ${BLUE}🔒 内核版本:${NC}  ${WHITE}%-38s${NC}\n" "$firmware_ver"
-printf "  ${BLUE}📂 分区使用:${NC}  ${WHITE}%-38s${NC}\n" "${overlay_used} / ${overlay_total}"
-echo -e "${CYAN}=========================================================${NC}"
+printf "${CYAN}${BOLD}=========================================================${NC}\n"
+ROW "🕒 系统时间:" "$BLUE" "$WHITE" "$time_cur"
+ROW "⏱️ 运行时长:" "$BLUE" "$WHITE" "$uptime"
+ROW "🖥️ CPU 型号:" "$PURPLE" "$WHITE" "${cpu_model:-未知}"
+ROW "🧠 总内存:" "$BLUE" "$WHITE" "${mem_total_mb}MB"
+ROW "🎯 设备架构:" "$BLUE" "$WHITE" "$target_arch"
+ROW "🔒 内核版本:" "$BLUE" "$WHITE" "$firmware_ver"
+ROW "📂 分区使用:" "$BLUE" "$WHITE" "${overlay_used} / ${overlay_total}"
+printf "${CYAN}=========================================================${NC}\n"
 
-# 负载/内存/磁盘预警
 load_val=$(echo "$load_average" | cut -d. -f1)
 load_color=$(get_color $load_val)
-printf "  ${load_color}⚡  系统负载:${NC}  ${load_color}%-38s${NC}\n" "$load_average"
+ROW "⚡ 系统负载:" "$load_color" "$load_color" "$load_average"
 
 mem_color=$(get_color $memory_usage)
-printf "  ${mem_color}💾 内存使用:${NC}  ${mem_color}%-38s${NC}\n" "${memory_usage}%"
+ROW "💾 内存使用:" "$mem_color" "$mem_color" "${memory_usage}%"
 
 swap_color=$(get_color $swap_mem)
-printf "  ${swap_color}📝 Swap 使用:${NC} ${swap_color}%-38s${NC}\n" "${swap_mem}%"
+ROW "📝 Swap 使用:" "$swap_color" "$swap_color" "${swap_mem}%"
 
 disk_color=$(get_color $usageof)
-printf "  ${disk_color}🗂️ 磁盘使用:${NC} ${disk_color}%-38s${NC}\n" "${usageof}%"
-echo -e "${CYAN}=========================================================${NC}"
+ROW "🗂️ 磁盘使用:" "$disk_color" "$disk_color" "${usageof}%"
+printf "${CYAN}=========================================================${NC}\n"
 
-# 网络接口地址+流量
-echo -e "  ${CYAN}🌐 网络接口地址与流量:${NC}"
-echo -e "$net_info" | while read -r line; do
+printf "  ${CYAN}🌐 网络接口地址与流量:${NC}\n"
+printf "%s" "$net_info" | while read -r line; do
     [ -n "$line" ] && printf "  ${WHITE}•  ${GREEN}%-44s${NC}\n" "$line"
 done
 
-echo -e "${CYAN}${BOLD}=========================================================${NC}\n"
+printf "${CYAN}${BOLD}=========================================================${NC}\n\n"
