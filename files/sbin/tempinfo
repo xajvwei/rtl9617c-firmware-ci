@@ -1,0 +1,22 @@
+#!/bin/sh
+# /sbin/tempinfo — 供 LuCI 首页状态页 (getTempInfo -> popen '/sbin/tempinfo') 显示温度
+# RTL9617C (Taurus) 温度驱动已编入内核 (CONFIG_REALTEK_TAURUS_THERMAL=y),
+# DTS thermal-zones { cpu-thermal } => /sys/class/thermal/thermal_zone0/temp (毫度)
+# autocore 只在 ipq/mediatek/qualcommax 上安装其 tempinfo, 本平台 (rtl9617c) 不覆盖, 需自带一份。
+
+THERMAL_PATH="/sys/class/thermal"
+cpu_temp=""
+
+for z in "$THERMAL_PATH"/thermal_zone*; do
+    [ -r "$z/temp" ] || continue
+    t=$(cat "$z/temp" 2>/dev/null)
+    [ -n "$t" ] || continue
+    cpu_temp=$(awk -v t="$t" 'BEGIN{printf("%.1f", t/1000)}')
+    break
+done
+
+if [ -n "$cpu_temp" ]; then
+    printf "CPU: %s°C" "$cpu_temp"
+else
+    printf "No temperature info"
+fi
