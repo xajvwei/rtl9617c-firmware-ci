@@ -177,6 +177,29 @@ jobs:
           CONFIG_PACKAGE_kmod-ipt-conntrack-extra=y
           CONFIG_PACKAGE_kmod-ipt-nat=y
           CONFIG_PACKAGE_kmod-ipt-raw=y
+          # ==== 扩展依赖 (供后期按需安装 OpenClash / WireGuard / Tailscale / VNT 等; 仅 kmod, 不编软件本体) ====
+          # OpenClash 透明代理/QoS/队列 (nft 透明重定向、流量控制、连接标记、打标分流)
+          CONFIG_PACKAGE_kmod-nft-queue=y
+          CONFIG_PACKAGE_kmod-nfnetlink=y
+          CONFIG_PACKAGE_kmod-nfnetlink-queue=y
+          CONFIG_PACKAGE_kmod-ipt-nfqueue=y
+          CONFIG_PACKAGE_kmod-sched-connmark=y
+          CONFIG_PACKAGE_kmod-sched-ctinfo=y
+          CONFIG_PACKAGE_kmod-sched=y
+          # 隧道/VPN (WireGuard 内核模块)
+          CONFIG_PACKAGE_kmod-wireguard=y
+          # 通用隧道 (GRE/VXLAN/Geneve/L2TP/VTI; VNT/Tailscale 走 tun 已覆盖, 大多走三层转发)
+          CONFIG_PACKAGE_kmod-gre=y
+          CONFIG_PACKAGE_kmod-gre6=y
+          CONFIG_PACKAGE_kmod-vxlan=y
+          CONFIG_PACKAGE_kmod-geneve=y
+          CONFIG_PACKAGE_kmod-ip-vti=y
+          CONFIG_PACKAGE_kmod-l2tp=y
+          # NAT 辅助 (SIP/FTP/H323 等 ALG, 配合 OpenClash/防火墙更稳)
+          CONFIG_PACKAGE_kmod-nf-nathelper=y
+          CONFIG_PACKAGE_kmod-nf-nathelper-extra=y
+          # 虚拟网卡/桥 (VNT/TS/容器等需要)
+          CONFIG_PACKAGE_kmod-veth=y
           EOF
           # FTTR 组件 (仅适配 Tianyi TYFZA1 与 Youhua PT1570-H10-CU)
           # profile 来自矩阵, 而非步骤输出 (旧写法 steps.params 不存在, 导致分支从未执行)
@@ -203,24 +226,26 @@ jobs:
               ;;
           esac
           echo "预装内核模块校验 (缺失只警告, 不中断构建):"
-          for p in CONFIG_PACKAGE_kmod-tun CONFIG_PACKAGE_kmod-nft-tproxy CONFIG_PACKAGE_kmod-nft-socket CONFIG_PACKAGE_kmod-ipsec CONFIG_PACKAGE_kmod-ipsec4 CONFIG_PACKAGE_kmod-ipsec6 CONFIG_PACKAGE_kmod-iptunnel4 CONFIG_PACKAGE_kmod-iptunnel6; do
+          for p in CONFIG_PACKAGE_kmod-tun CONFIG_PACKAGE_kmod-nft-tproxy CONFIG_PACKAGE_kmod-nft-socket CONFIG_PACKAGE_kmod-ipsec CONFIG_PACKAGE_kmod-ipsec4 CONFIG_PACKAGE_kmod-ipsec6 CONFIG_PACKAGE_kmod-iptunnel4 CONFIG_PACKAGE_kmod-iptunnel6 CONFIG_PACKAGE_kmod-nft-redir CONFIG_PACKAGE_kmod-nft-queue CONFIG_PACKAGE_kmod-sched-connmark CONFIG_PACKAGE_kmod-sched-ctinfo CONFIG_PACKAGE_kmod-wireguard CONFIG_PACKAGE_kmod-gre CONFIG_PACKAGE_kmod-vxlan CONFIG_PACKAGE_kmod-geneve CONFIG_PACKAGE_kmod-ip-vti CONFIG_PACKAGE_kmod-l2tp CONFIG_PACKAGE_kmod-nf-nathelper CONFIG_PACKAGE_kmod-veth; do
             if grep -q "^${p}=y" .config; then echo "  OK  $p"; else echo "::warning::内核模块 ${p} 未进入 .config (该内核可能无此符号)"; fi
           done
           echo "LuCI/uhttpd/中文已确认启用"
           grep -E "^CONFIG_PACKAGE_(luci|uhttpd)=" .config | sort -u
           grep -E "CONFIG_TARGET_.*_DEVICE_.*=y|CONFIG_TARGET_PROFILE" .config
 
-      - name: Prepare files/ overlay (profile.d + first-boot defaults)
+      - name: Prepare files/ overlay (profile.d + first-boot defaults + tempinfo)
         run: |
-          mkdir -p files/etc/profile.d files/etc/uci-defaults
+          mkdir -p files/etc/profile.d files/etc/uci-defaults files/sbin
           # 工作目录即 workspace 时源与目标是同一文件，cp 会报错，故加 src!=dst 保护
-          for f in files/etc/profile.d/99-system-info.sh files/etc/uci-defaults/99-set-timezone-luci-zh.sh; do
+          for f in files/etc/profile.d/99-system-info.sh files/etc/uci-defaults/99-set-timezone-luci-zh.sh files/sbin/tempinfo; do
+            [ -e "${GITHUB_WORKSPACE}/$f" ] || continue
             [ "${GITHUB_WORKSPACE}/$f" != "$PWD/$f" ] && cp -v "${GITHUB_WORKSPACE}/$f" "$f" || echo "skip (same file): $f"
           done
-          chmod 755 files/etc/profile.d/99-system-info.sh files/etc/uci-defaults/99-set-timezone-luci-zh.sh
-          ls -l files/etc/profile.d/ files/etc/uci-defaults/
+          chmod 755 files/etc/profile.d/99-system-info.sh files/etc/uci-defaults/99-set-timezone-luci-zh.sh files/sbin/tempinfo 2>/dev/null || true
+          ls -l files/etc/profile.d/ files/etc/uci-defaults/ files/sbin/
           head -1 files/etc/profile.d/99-system-info.sh
           cat files/etc/uci-defaults/99-set-timezone-luci-zh.sh
+          [ -f files/sbin/tempinfo ] && cat files/sbin/tempinfo || echo "tempinfo not found (CPU temp shows 'No temperature info')"
 
       - name: Download sources
         run: |
