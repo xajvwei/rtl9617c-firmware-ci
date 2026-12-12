@@ -206,7 +206,7 @@ jobs:
           PROFILE="${{ matrix.profile }}"
           if [[ "$PROFILE" == "tianyi_tyfza1_2p5g" || "$PROFILE" == "tianyi_tyfza1_4ge" || "$PROFILE" == "tianyi_tyfza1_2p5g_asic" || "$PROFILE" == "tianyi_tyfza1_4ge_asic" || "$PROFILE" == "youhua_pt1570_h10_cu_2p5g" ]]; then
             echo "CONFIG_PACKAGE_luci-app-fttr=y" >> .config
-            echo "CONFIG_PACKAGE_luci-i18n-rtl9617c-fttr-zh-cn=y" >> .config
+            echo "CONFIG_PACKAGE_luci-i18n-fttr-zh-cn=y" >> .config
             echo "CONFIG_PACKAGE_openwrt-fttr=y" >> .config
             # 显式锁定本平台 choice (defconfig 下 TARGET_rtl9617c 的 default 若未生效会落到错误默认)
             echo "CONFIG_FTTR_PLATFORM_TIANYI_TYFZA1=y" >> .config
@@ -220,7 +220,7 @@ jobs:
           # FTTR 复核: 命中机型应启用 (choice 选 Tianyi 时 openwrt-fttr 才带 kmod-tyfza1-cane-fpga)
           case "${{ matrix.profile }}" in
             tianyi_tyfza1_*|youhua_pt1570_h10_cu_2p5g)
-              for p in CONFIG_PACKAGE_luci-app-fttr CONFIG_PACKAGE_openwrt-fttr CONFIG_FTTR_PLATFORM_TIANYI_TYFZA1 CONFIG_PACKAGE_kmod-tyfza1-cane-fpga CONFIG_PACKAGE_luci-i18n-rtl9617c-fttr-zh-cn; do
+              for p in CONFIG_PACKAGE_luci-app-fttr CONFIG_PACKAGE_openwrt-fttr CONFIG_FTTR_PLATFORM_TIANYI_TYFZA1 CONFIG_PACKAGE_kmod-tyfza1-cane-fpga CONFIG_PACKAGE_luci-i18n-fttr-zh-cn; do
                 if grep -q "^${p}=y" .config; then echo "  OK  FTTR $p"; else echo "::warning::FTTR ${p} 未进入 .config (检查 choice 默认值)"; fi
               done
               ;;
