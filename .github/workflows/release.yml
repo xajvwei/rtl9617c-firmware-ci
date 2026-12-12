@@ -126,6 +126,7 @@ jobs:
           CONFIG_TARGET_${BOARD}_${SUBTARGET}=y
           CONFIG_TARGET_${BOARD}_${SUBTARGET}_DEVICE_${{ matrix.profile }}=y
           CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          CONFIG_TARGET_ROOTFS_PARTSIZE=128
           CONFIG_CCACHE=y
           # ==== LuCI / Web 管理 (每次编译强制启用, 不受上游默认配置影响) ====
           CONFIG_PACKAGE_luci=y
@@ -142,12 +143,18 @@ jobs:
           CONFIG_PACKAGE_luci-theme-argon=y
           # ==== 常用 LuCI 应用 ====
           CONFIG_PACKAGE_luci-app-firewall=y
+          CONFIG_PACKAGE_luci-app-rtl9617c-pon=y
+          CONFIG_PACKAGE_luci-app-rtl9617c-pe=y
+          CONFIG_PACKAGE_luci-app-rtl9617c-iptv-v2=y
+          CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2=y
           CONFIG_PACKAGE_luci-app-ddns=y
           CONFIG_PACKAGE_luci-app-upnp=y
           CONFIG_PACKAGE_luci-app-wol=y
           CONFIG_PACKAGE_luci-app-nlbwmon=y
-          CONFIG_PACKAGE_luci-app-samba4=y
-          CONFIG_PACKAGE_samba4-server=y
+          # ==== SmartDNS (中文语言包 luci-i18n-smartdns-zh-cn 由 CONFIG_LUCI_LANG_zh_Hans 自动生成) ====
+          CONFIG_PACKAGE_smartdns=y
+          CONFIG_PACKAGE_luci-app-smartdns=y
+          # NAS 已移除 (按用户要求)
           # ==== 内核模块预装 (仅为后期安装 passwall2 / openclash / IPsec / OpenVPN
           #      只编 kmod, 不编软件本体; 后期 apk/opkg 安装插件即可直接用) ====
           # TUN (OpenVPN / Clash TUN 模式 必需)
@@ -171,9 +178,16 @@ jobs:
           CONFIG_PACKAGE_kmod-ipt-nat=y
           CONFIG_PACKAGE_kmod-ipt-raw=y
           EOF
+          # FTTR 组件 (仅适配 Tianyi TYFZA1 与 Youhua PT1570-H10-CU)
+          PROFILE="${{ steps.params.outputs.profile }}"
+          if [[ "$PROFILE" == "tianyi_tyfza1_2p5g" || "$PROFILE" == "tianyi_tyfza1_4ge" || "$PROFILE" == "tianyi_tyfza1_2p5g_asic" || "$PROFILE" == "tianyi_tyfza1_4ge_asic" || "$PROFILE" == "youhua_pt1570_h10_cu_2p5g" ]]; then
+            echo "CONFIG_PACKAGE_luci-app-fttr=y" >> .config
+            echo "CONFIG_PACKAGE_openwrt-fttr=y" >> .config
+            echo "FTTR components enabled for $PROFILE"
+          fi
           make defconfig
           echo "===== 关键配置校验 (必须全部命中) ====="
-          for p in CONFIG_PACKAGE_luci CONFIG_PACKAGE_luci-ssl-openssl CONFIG_PACKAGE_uhttpd CONFIG_PACKAGE_uhttpd-mod-ubus CONFIG_PACKAGE_uhttpd-mod-ucode CONFIG_PACKAGE_rpcd-mod-luci CONFIG_PACKAGE_luci-theme-argon CONFIG_LUCI_LANG_zh_Hans CONFIG_PACKAGE_luci-app-firewall; do
+          for p in CONFIG_PACKAGE_luci CONFIG_PACKAGE_luci-ssl-openssl CONFIG_PACKAGE_uhttpd CONFIG_PACKAGE_uhttpd-mod-ubus CONFIG_PACKAGE_uhttpd-mod-ucode CONFIG_PACKAGE_rpcd-mod-luci CONFIG_PACKAGE_luci-theme-argon CONFIG_LUCI_LANG_zh_Hans CONFIG_PACKAGE_luci-app-firewall CONFIG_PACKAGE_luci-app-rtl9617c-pon CONFIG_PACKAGE_luci-app-rtl9617c-pe CONFIG_PACKAGE_luci-app-rtl9617c-iptv-v2 CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2 CONFIG_PACKAGE_smartdns CONFIG_PACKAGE_luci-app-smartdns; do
             grep -q "^${p}=y" .config || { echo "::error::关键包 $p 未启用，请检查 LuCI feed 是否正确挂载"; exit 1; }
           done
           echo "预装内核模块校验 (缺失只警告, 不中断构建):"
@@ -232,7 +246,7 @@ jobs:
           cp -v ${TGT}/*sysupgrade.itb "$OUT/" 2>/dev/null || true
           cp -v ${TGT}/*recovery.itb "$OUT/" 2>/dev/null || true
           # 固件文件名插入日期编号（261209 式 YYMMDD）
-          STAMP=$(date -u +%Y%m%d%H%M)
+          STAMP=$(TZ='Asia/Shanghai' date +%Y%m%d%H%M)
           for f in "$OUT"/*.itb; do
             [ -e "$f" ] || continue
             base=$(basename "$f")
@@ -271,7 +285,7 @@ jobs:
     steps:
       - name: Compute date stamp
         id: stamp
-        run: echo "stamp=$(date -u +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
+        run: echo "stamp=$(TZ='Asia/Shanghai' date +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
 
       - name: Download all artifacts
         uses: actions/download-artifact@v4
@@ -288,7 +302,7 @@ jobs:
 
       - name: Delete previous day releases
         run: |
-          TODAY=$(date -u +%Y%m%d)
+          TODAY=$(TZ='Asia/Shanghai' date +%Y%m%d)
           gh release list --limit 100 --json tagName --jq '.[].tagName' | while read -r tag; do
             case "$tag" in v*) continue;; esac
             prefix="${tag:0:8}"
