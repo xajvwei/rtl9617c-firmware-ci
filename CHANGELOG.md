@@ -67,3 +67,10 @@
 - 新增上游 LuCI 应用：pon / pe / iptv-v2 / qos-v2。
 - LuCI/uhttpd/Argon/中文强制启用 + 硬校验；`PARTSIZE=128`；文件名/Release 按北京时间 `YYYYMMDDHHMM`；每日定时编译（UTC 22:00 = 北京次日 06:00，同步 04:00 之后）；构建失败不发布、前一天 Release 保留。
 - 时区 `CST-8` / `Asia/Shanghai`、默认中文、Argon 默认主题（uci-defaults v2）。
+
+## v19（2026-12-13 晚）— rust 改本地编译 LLVM（修复 ci-llvm 404）
+
+- **背景**：13 日自动构建 run `49092538095` 中 3 个 FTTR 机型失败，定位为 rust 1.96.1 的 ci-llvm 预编译包（`rust-dev-1.96.1-x86_64-unknown-linux-gnu.tar.xz`）从 ci-artifacts.rust-lang.org 下载返回 404——该 CI 产物已被官方删除（非偶发、非配置错误，实测 HEAD 仍 404）。
+- **改动**：新增构建步骤，把 feeds 中 `lang/rust/Makefile` 的 `--set=llvm.download-ci-llvm=true` 改为 `false`，改为在 runner 上本地编译 LLVM，不再依赖已删除的 CI 产物。实现：仓库内补丁 `patches/rust-001-disable-download-ci-llvm.patch`（`patch -p1` 在工作区根目录应用，路径为 feeds 相对路径），补丁失败时自动 sed 兜底，最后硬校验不再为 `true`；工作流带 `[skip ci]` 不触发编译。
+- **代价**：每个 FTTR 机型本地编 LLVM 约多花 10–20 分钟；其余机型不受影响（不编 rust）。
+- **后续**：上游 feeds 若更新 rust 版本，补丁/sed 自动适配（符号消失时仅警告）；若后续构建仍因 rust 失败，按预案停止每日编译直到上游修复。
