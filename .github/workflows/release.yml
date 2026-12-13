@@ -117,18 +117,26 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      # rust LLVM 策略 (v20): 先在线下载 CI LLVM (上游默认 download-ci-llvm=true);
-      # 若构建时检测到下载失败 (如 1.96.1 产物被删 404 / 网络失败), 再在预编译与正式编译步骤
-      # 自动切本地编译 (download-ci-llvm=false) 并重试一次。补丁
-      # patches/rust-001-disable-download-ci-llvm.patch 只在下载失败时应用 (sed 兜底),
-      # 不再预先强制本地编译。非下载类错误不触发切换, 仍走原有单线程定位逻辑。
-      - name: Rust LLVM strategy (online first, local fallback on download failure)
+      # rust LLVM 门禁 (v21): 上游拉成功才编, 拉失败当天暂停编译并留日志, 不做本地编译 (用户决定)。
+      # 仅 FTTR 机型需要 rust host; 探测对象是 rust 1.96.1 的 CI LLVM 预编译包。非 FTTR 机型跳过探测直接编。
+      - name: Rust LLVM upstream probe gate
+        id: llvmgate
         run: |
-          MF=feeds/packages/lang/rust/Makefile
-          [ -f "$MF" ] || { echo "::error::rust Makefile not found at $MF"; exit 1; }
-          echo "rust LLVM strategy: online download-ci-llvm first; local LLVM build only after a download failure"
-          grep -n 'download-ci-llvm' "$MF" || echo "::warning::no download-ci-llvm line found (upstream may have changed; fallback will adapt if needed)"
-
+          LP="https://ci-artifacts.rust-lang.org/rustc-builds/31fca3adb283cc9dfd56b49cdee9a96eb9c96ffd/rust-dev-1.96.1-x86_64-unknown-linux-gnu.tar.xz"
+          echo "upstream probe URL: $LP"
+          mkdir -p paused-logs
+          { echo "=== upstream LLVM probe $(date -u +%FT%TZ) ==="; echo "profile=${{ matrix.profile }} run=${{ github.run_id }} attempt=${{ github.run_attempt }}"; echo "url=$LP"; curl -sS -I --max-time 30 "$LP" 2>&1 | tee paused-logs/probe-${{ matrix.display }}.log; } || true
+          CODE=$(curl -s -o /dev/null -w "%{http_code}" -I --max-time 30 "$LP" 2>/dev/null || echo 000)
+          echo "upstream LLVM probe HTTP: $CODE"
+          { echo "probe_http=$CODE"; echo "paused_at=$(date -u +%FT%TZ)"; echo "profile=${{ matrix.profile }}"; echo "run=${{ github.run_id }} attempt=${{ github.run_attempt }}"; } >> paused-logs/paused-${{ matrix.display }}.txt
+          cp -f paused-logs/paused-${{ matrix.display }}.txt paused-logs/paused-status.txt 2>/dev/null || true
+          if [ "$CODE" = "200" ]; then
+            echo "upstream LLVM reachable (200): proceed to build"
+            echo "llvm_status=ok" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::upstream LLVM unreachable (HTTP $CODE); pausing today's build (no local LLVM compile); will retry when upstream recovers"
+            echo "llvm_status=paused" >> "$GITHUB_OUTPUT"
+          fi
       - name: Generate per-device config
         run: |
           cat > .config <<EOF
@@ -266,27 +274,19 @@ jobs:
           # 再把 .config 中标记为 =m 的 kmod 对应 .apk 复制进 files/www/kmods 并生成 packages.adb 索引;
           # 之后紧随其后的 Compile firmware 再次 make 时, /www/kmods 会随 files/ overlay 进入固件。
           mkdir -p files/www/kmods
-          echo "== 预编译使候选 =m 包就位 (best-effort; rust 在线 LLVM 下载失败时自动切本地编译重试) =="
+          echo "== 预编译使候选 =m 包就位 (best-effort) =="
           set -o pipefail
           if make -j$(nproc) 2>&1 | tee prebuild.log | tail -8; then
-            echo "预编译成功 (在线 LLVM 已下载或无 rust 依赖)"
+            echo "预编译成功"
           elif grep -qE "failed to download llvm from ci|ERROR: failed to download llvm" prebuild.log; then
-            echo "::warning::rust 在线 LLVM 下载失败, 切换本地编译 LLVM 后重试预编译"
+            LOGF=prebuild.log
             MF=feeds/packages/lang/rust/Makefile
-            if grep -q 'download-ci-llvm=false' "$MF"; then
-              echo "已是本地编译 LLVM, 跳过补丁"
-            elif [ -f patches/rust-001-disable-download-ci-llvm.patch ] && patch -p1 --forward --batch < patches/rust-001-disable-download-ci-llvm.patch; then
-              echo "rust ci-llvm patch applied (local LLVM)"
-            else
-              echo "::warning::patch 未应用, 用 sed 兜底改为本地编译"
-              sed -i 's/--set=llvm\.download-ci-llvm=true/--set=llvm.download-ci-llvm=false/' "$MF"
-            fi
-            if grep -q 'download-ci-llvm=true' "$MF"; then echo "::error::仍为 download-ci-llvm=true, 无法切换本地编译"; exit 1; fi
-            grep -n 'download-ci-llvm' "$MF" || true
-            make package/feeds/packages/rust/host/clean V=s >/dev/null 2>&1 || make package/feeds/packages/rust/clean V=s >/dev/null 2>&1 || true
-            rm -f build_dir/target-*/host/rustc-*-src/.built* build_dir/target-*/host/rustc-*-src/.configured* 2>/dev/null || true
-            make -j$(nproc) 2>&1 | tee prebuild.log | tail -8 || echo "::warning::预编译 make 未完全成功, 将以已有产物继续打包"
-            cp -f prebuild.log build.log 2>/dev/null || true
+            echo "::warning::rust LLVM download failed during build; pausing today's build (no local LLVM compile); see paused-logs; will resume when upstream recovers"
+            mkdir -p paused-logs
+            { echo "=== build-time LLVM download failure $(date -u +%FT%TZ) ==="; echo "profile=${{ matrix.profile }} run=${{ github.run_id }} attempt=${{ github.run_attempt }}"; grep -nE "failed to download llvm|downloading https://ci-artifacts|curl: \(22\)" "$LOGF" 2>/dev/null || true; echo "--- tail of build log ---"; tail -30 "$LOGF" 2>/dev/null || true; } > "paused-logs/paused-${{ matrix.display }}.log" 2>&1 || true
+            { echo "paused_at=$(date -u +%FT%TZ)"; echo "reason=llvm_download_failed_during_build"; echo "profile=${{ matrix.profile }}"; echo "run=${{ github.run_id }} attempt=${{ github.run_attempt }}"; } > "paused-logs/paused-${{ matrix.display }}.txt" 2>/dev/null || true
+            cp -f "paused-logs/paused-${{ matrix.display }}.txt" paused-logs/paused-status.txt 2>/dev/null || true
+            exit 0
           else
             echo "::warning::预编译 make 未完全成功 (非 LLVM 下载错误), 将以已有产物继续打包"
             cp -f prebuild.log build.log 2>/dev/null || true
@@ -324,21 +324,14 @@ jobs:
           if make -j$(nproc) 2>&1 | tee build.log; then
             echo "编译成功"
           elif grep -qE "failed to download llvm from ci|ERROR: failed to download llvm" build.log; then
-            echo "::warning::rust 在线 LLVM 下载失败, 切换本地编译 LLVM 后重试 (并行)"
+            LOGF=build.log
             MF=feeds/packages/lang/rust/Makefile
-            if grep -q 'download-ci-llvm=false' "$MF"; then
-              echo "已是本地编译 LLVM, 跳过补丁"
-            elif [ -f patches/rust-001-disable-download-ci-llvm.patch ] && patch -p1 --forward --batch < patches/rust-001-disable-download-ci-llvm.patch; then
-              echo "rust ci-llvm patch applied (local LLVM)"
-            else
-              echo "::warning::patch 未应用, 用 sed 兜底改为本地编译"
-              sed -i 's/--set=llvm\.download-ci-llvm=true/--set=llvm.download-ci-llvm=false/' "$MF"
-            fi
-            if grep -q 'download-ci-llvm=true' "$MF"; then echo "::error::仍为 download-ci-llvm=true, 无法切换本地编译"; exit 1; fi
-            grep -n 'download-ci-llvm' "$MF" || true
-            make package/feeds/packages/rust/host/clean V=s >/dev/null 2>&1 || make package/feeds/packages/rust/clean V=s >/dev/null 2>&1 || true
-            rm -f build_dir/target-*/host/rustc-*-src/.built* build_dir/target-*/host/rustc-*-src/.configured* 2>/dev/null || true
-            make -j$(nproc) 2>&1 | tee build.log || make -j1 V=s 2>&1 | tee build.log
+            echo "::warning::rust LLVM download failed during build; pausing today's build (no local LLVM compile); see paused-logs; will resume when upstream recovers"
+            mkdir -p paused-logs
+            { echo "=== build-time LLVM download failure $(date -u +%FT%TZ) ==="; echo "profile=${{ matrix.profile }} run=${{ github.run_id }} attempt=${{ github.run_attempt }}"; grep -nE "failed to download llvm|downloading https://ci-artifacts|curl: \(22\)" "$LOGF" 2>/dev/null || true; echo "--- tail of build log ---"; tail -30 "$LOGF" 2>/dev/null || true; } > "paused-logs/paused-${{ matrix.display }}.log" 2>&1 || true
+            { echo "paused_at=$(date -u +%FT%TZ)"; echo "reason=llvm_download_failed_during_build"; echo "profile=${{ matrix.profile }}"; echo "run=${{ github.run_id }} attempt=${{ github.run_attempt }}"; } > "paused-logs/paused-${{ matrix.display }}.txt" 2>/dev/null || true
+            cp -f "paused-logs/paused-${{ matrix.display }}.txt" paused-logs/paused-status.txt 2>/dev/null || true
+            exit 0
           else
             make -j1 V=s 2>&1 | tee build.log
           fi
@@ -382,6 +375,15 @@ jobs:
             [ -f "$f" ] && cp "$f" "$OUT/" 2>/dev/null || true
           done
           ls -lh "$OUT"
+
+      - name: Upload paused logs (LLVM gate)
+        if: success() && steps.llvmgate.outputs.llvm_status == 'paused'
+        uses: actions/upload-artifact@v4
+        with:
+          name: paused-llvm-${{ matrix.display }}
+          path: paused-logs/
+          retention-days: 30
+          if-no-files-found: warn
 
       - name: Upload artifact
         uses: actions/upload-artifact@v4
