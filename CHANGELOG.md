@@ -2,6 +2,13 @@
 
 > 工作流 `.github/workflows/release.yml` 版本演进（仅记录本仓库自 fork 后的定制，最后更新 2026-12-13）
 
+## v18（2026-12-13）— 本地 kmod 仓库方案：取消 =y 预装，改 =m 打包进 /www/kmods（仅定时触发）
+
+- **方案变更**：取消 v14–v17「把后期软件所需 kmod 一律 `=y` 塞进固件」的做法（需求因人而异、塞入过多易臃肿冲突）。改为：固件本体只留主线软件自身依赖的 kmod（由已选包的依赖自动决定，通常自动把被依赖的项提升为 `=y`）；其余候选 kmod（原预装并集：tun/nft 透明代理/IPsec/隧道/NAT 辅助/WireGuard/GRE/VXLAN/L2TP/VTI、存储、fuse/btrfs/ksmbd、bonding/dummy/dsa、诊断、nft 扩展、ovpn-backports 等，按机型条件仅带 USB 口机型加 USB 控制器类 24 项）以 `=m` 编译为 `.apk`，在镜像 rootfs 拼装**前**复制进 `files/www/kmods/` 并用 host apk 生成 `packages.adb` 索引，随 overlay 进入固件 `/www/kmods/`。
+- **软件源注册**：新增首启脚本 `files/etc/uci-defaults/99-kmod-localrepo.sh`，幂等写入 `@local http://127.0.0.1/kmods`（uhttpd 提供，索引 `http://127.0.0.1/kmods/packages.adb`）。索引未签名（自建），安装时需 `apk add --allow-untrusted kmod-xxx`。内核版本敏感：本地仓库的 .apk 与同版固件内核 vermagic 严格对应，跨版本不可混装（升级固件即整套替换）。
+- **触发方式**：本版关闭 `push` 触发，仅保留定时（北京每日 06:00）/手动 dispatch / `v*` tag 触发，避免推送即误跑全量编译。此次仅推送落盘、未手动触发，等次日定时自动触发构建。
+- **补跑失败说明**：启用定时后系统补跑的一次构建（run `49092538095`）3 个 FTTR 机型在 rust 主机包编译阶段失败（`package/feeds/packages/rust [host] failed to build`，与本次改动无关，5 个机型成功、发布被跳过、Latest 仍为 `202612121914`）；v18 的瘦身方向（rootfs 不再塞候选 kmod 的 `=y` 体积）对后续失败排查更有利，具体失败待下次定时构建日志复核。
+
 ## v17（2026-12-13）— USB kmod 按机型适配 + Release 两日保留（commit `0177c9e6`，含 `[skip ci]`）
 
 - **USB kmod 按机型适配**：经各机型 DTS 核实，`youhua_pt1500_h01_2p5g` / `youhua_pt1500_h10_2p5g` 无 `&usb3` 节点、不启用 USB 控制器（其共用 `rtl9617c-pt1500.dtsi` 亦无 USB 控制器使能），其余 6 机型（PT1570-H10-CU、PT1570-R10、TYFZA1 四版）均有 `&usb3`/`&usb_hsphy`/`&usb_ssphy`。故 USB 控制器/存储/音频/网卡类共 24 项 `kmod-usb*` 改为条件写入：带 USB 口机型写入，无 USB 口机型不封装（DTS 未使能的控制器编入也无意义）。构建日志新增 USB 条件复核（带 USB 机型查 `kmod-usb3`/`kmod-usb-storage`/`kmod-usb-net-rtl8152`，无 USB 机型查 `kmod-usb3` 未启用）。
