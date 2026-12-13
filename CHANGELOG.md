@@ -74,3 +74,8 @@
 - **改动**：新增构建步骤，把 feeds 中 `lang/rust/Makefile` 的 `--set=llvm.download-ci-llvm=true` 改为 `false`，改为在 runner 上本地编译 LLVM，不再依赖已删除的 CI 产物。实现：仓库内补丁 `patches/rust-001-disable-download-ci-llvm.patch`（`patch -p1` 在工作区根目录应用，路径为 feeds 相对路径），补丁失败时自动 sed 兜底，最后硬校验不再为 `true`；工作流带 `[skip ci]` 不触发编译。
 - **代价**：每个 FTTR 机型本地编 LLVM 约多花 10–20 分钟；其余机型不受影响（不编 rust）。
 - **后续**：上游 feeds 若更新 rust 版本，补丁/sed 自动适配（符号消失时仅警告）；若后续构建仍因 rust 失败，按预案停止每日编译直到上游修复。
+
+## v20（2026-12-13 晚）— rust LLVM 改为“先在线、失败再本地”
+
+- **策略调整**：撤销 v19 的“预先强制本地编译”。默认保持上游 `download-ci-llvm=true`（在线下载 CI LLVM，快）；构建时若日志出现 `failed to download llvm from ci`（404/网络失败），才自动切换本地编译：打 `patches/rust-001-disable-download-ci-llvm.patch`（sed 兜底）→ 清 rust host 戳记 → 重试一次，预编译与正式编译两个步骤都带此回退。非下载类错误不触发切换，仍走原有单线程定位路径。
+- **状态**：已推送（commit `73c39bd9`，[skip ci] 未触发构建），回退逻辑本地模拟实测通过（下载失败/成功/非下载失败/失败传播）。明天北京 06:00 定时构建生效：在线能下就快下，下不了就自动本地编，不再整批挂在同一点。
