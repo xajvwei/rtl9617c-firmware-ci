@@ -1,8 +1,35 @@
 # xajvwei/rtl9617c-firmware-ci 变更记录
 
-> 工作流 `.github/workflows/release.yml` 版本演进（仅记录本仓库自 fork 后的定制，最后更新 2026-12-12）
+> 工作流 `.github/workflows/release.yml` 版本演进（仅记录本仓库自 fork 后的定制，最后更新 2026-12-13）
 
-## v14（2026-12-12）— CPU 温度 + 扩展 kmod
+## v17（2026-12-13）— USB kmod 按机型适配 + Release 两日保留（commit `0177c9e6`，含 `[skip ci]`）
+
+- **USB kmod 按机型适配**：经各机型 DTS 核实，`youhua_pt1500_h01_2p5g` / `youhua_pt1500_h10_2p5g` 无 `&usb3` 节点、不启用 USB 控制器（其共用 `rtl9617c-pt1500.dtsi` 亦无 USB 控制器使能），其余 6 机型（PT1570-H10-CU、PT1570-R10、TYFZA1 四版）均有 `&usb3`/`&usb_hsphy`/`&usb_ssphy`。故 USB 控制器/存储/音频/网卡类共 24 项 `kmod-usb*` 改为条件写入：带 USB 口机型写入，无 USB 口机型不封装（DTS 未使能的控制器编入也无意义）。构建日志新增 USB 条件复核（带 USB 机型查 `kmod-usb3`/`kmod-usb-storage`/`kmod-usb-net-rtl8152`，无 USB 机型查 `kmod-usb3` 未启用）。
+- **Release 两日保留**：原逻辑为「发布时删除所有非当日 Release」。现改为成功发布后仅清理**超过 2 天**（按北京时间日期，tag 前 8 位 `YYYYMMDD` 早于两天前日期）的旧 Release 及其 tag；今天 + 昨天 + 前天共 3 个自然日内的成功结果全部保留。该清理步骤仅在本次构建成功时执行（仍由发布 job 的成功条件守卫），失败时不删任何东西。
+- **定时编译未触发原因与修复**：本 fork 的 `Sync Upstream` 工作流此前处于 `disabled_fork` 状态（GitHub 对 fork 新增工作流的默认禁用），故其 `schedule`（也是整条链的驱动）从未执行——运行记录里只有 push/dispatch、从无 schedule。已通过 API 启用该工作流（`active`）；启用后定时已可正常触发（2026-12-13 17:25 北京补跑了一次 `schedule` 事件的构建 run `49092538095`）。注：补跑用的是启用时刻工作流快照（v16），v17 从下一次定时起生效。后续注意：若仓库 60 天无活动，公开仓库的定时工作流会被自动禁用，需重新启用。
+
+## v16（2026-12-13）— 对照 VIKINGYFY/OpenWRT-CI 补齐 kmod（commit `ea1295d0`，含 `[skip ci]`）
+
+- 按用户要求对照 `VIKINGYFY/OpenWRT-CI` 的 `Config/GENERAL.txt` + `Config/MEDIATEK-WIFI-YES.txt`（Latest Release `MEDIATEK-WIFI-YES-VIKINGYFY-owrt-26.12.13-13.15.42`）补齐缺失 kmod，共 59 项，其中本仓库原已具备 14 项，**新增 45 项**（含 `kmod-usb2` 替代本树无符号的 `kmod-usb-ehci`；`kmod-usb3` 为 xHCI 整合包，已在清单的 USB 驱动基础上保留）：
+  - **存储/硬盘阵列**：`kmod-ata-core`、`kmod-ata-ahci`、`kmod-nvme`、`kmod-usb3`、`kmod-usb-core`、`kmod-usb-dwc3`、`kmod-usb-ohci`、`kmod-usb-uhci`、`kmod-usb2`、`kmod-usb-storage`、`kmod-usb-storage-extras`、`kmod-usb-storage-uas`、`kmod-usb-audio`
+  - **USB 网卡/蜂窝**：`kmod-usb-net`、`kmod-usb-net-asix`、`kmod-usb-net-asix-ax88179`、`kmod-usb-net-cdc-eem`、`kmod-usb-net-cdc-ether`、`kmod-usb-net-cdc-mbim`、`kmod-usb-net-cdc-ncm`、`kmod-usb-net-cdc-subset`、`kmod-usb-net-huawei-cdc-ncm`、`kmod-usb-net-ipheth`、`kmod-usb-net-rndis`、`kmod-usb-net-rtl8150`、`kmod-usb-net-rtl8152`、`kmod-usb-net-sierrawireless`
+  - **文件系统/内核辅助**：`kmod-fuse`、`kmod-fs-btrfs`、`kmod-fs-ksmbd`、`kmod-tls`、`kmod-cryptodev`
+  - **网络扩展**：`kmod-bonding`、`kmod-dummy`、`kmod-dsa`、`kmod-inet-diag`、`kmod-inet-mptcp-diag`、`kmod-netlink-diag`、`kmod-mtd-rw`、`kmod-nf-nat6`、`kmod-nft-arp`、`kmod-nft-bridge`、`kmod-nft-connlimit`、`kmod-nft-dup-inet`、`kmod-nft-netdev`
+  - **OpenVPN 后向兼容**：`kmod-ovpn-backports`
+- 说明：以上符号已在本树 v14 config 中逐一确认存在；`kmod-usb-ehci` 在 rtl9617c 树无此符号，已用同族 `kmod-usb2` 替代；仅 kmod，不引入 VIKINGYFY 的任何插件（passwall/openclash/natmap 等软件本体仍不编入）。
+
+## 登录信息脚本更新（commit `e1894668`，2026-12-13）
+
+- `/etc/profile.d/99-system-info.sh` 已替换为用户提供的 `system_info.sh`（新版：颜色标题、`[*]系统时间 / [~]运行时间 / [@]CPU型号 / [#]总内存 / [=]设备架构 / [^]内核版本 / [□]分区使用`，系统负载/内存/Swap/磁盘使用率，网络接口流量明细；模式 100755，3864B）。
+- 原脚本第 13 行 `. /etc/openwrt_release` 在文件缺失时会中断 profile.d 链：已仅加一行守卫 `[ -r /etc/openwrt_release ] && . /etc/openwrt_release || true`，其余内容与用户原文件一致。
+- ash/dash 提示：脚本含 `echo -e` 与 `$'...'` 写法，BusyBox ash 下 `echo -e` 可用、网络明细部分的 `$'\n'` 在 ash 下可能直接输出字面量（不报错）。
+
+## v15（2026-12-12）— FTTR 中文包符号名修正（commit `77b21bc1`）
+
+- **符号修正**：FTTR 复核与写入项原写 `CONFIG_PACKAGE_luci-i18n-rtl9617c-fttr-zh-cn`，上游实际符号为 `CONFIG_PACKAGE_luci-i18n-fttr-zh-cn`（无 `rtl9617c-` 段）。v14 构建日志因此有一条误报警告；固件内中文包已通过 `CONFIG_LUCI_LANG_zh_Hans` 正确落盘（5 个 FTTR 机型 config 均 `=y`），固件本身不受影响。
+- **推送触发说明**：推送 v14/v15 到 master 会自动触发 `push` 全量构建；v15 因仅改符号字符串，主动取消了其自动触发的 run `48970038091`（已 `cancelled`），定时构建（北京时间每日 06:00）将按新版工作流执行。
+
+## v14（2026-12-12）— CPU 温度 + 扩展 kmod（构建 run `48959321887`，Release `202612121914`）
 
 - **CPU 温度显示**：自带精简 `/sbin/tempinfo`（`files/sbin/tempinfo` overlay，读 taurus thermal_zone `/sys/class/thermal/thermal_zone*/temp` 毫度转 °C），LuCI 首页「状态 → 系统」区显示 `CPU: xx.x°C`。
   - 背景：驱动 `taurus-thermal` 已编入内核且 DTS 有 `cpu-thermal` zone，但 `/sbin/tempinfo` 由 autocore 提供、其 Makefile 仅在 ipq/mediatek/qualcommax 安装，rtl9617c 不覆盖，故固件原无此文件。
