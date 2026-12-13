@@ -397,12 +397,12 @@ jobs:
     name: Publish Release
     needs: build
     runs-on: ubuntu-24.04
-    # 所有成功构建均发布正式 Release（含每日同步触发的构建）；
-    # 手动 dispatch 且 upload_release=false 时仅验证不发布
+    # 部分成功即可发布 (v22): 能编的先发、编不了的跳过, 不被单个机型拖垮整体;
+    # 仅当没有任何固件产物时才不发版。手动 dispatch 且 upload_release=false 时不发布。
     if: >-
       always() &&
       !cancelled() &&
-      needs.build.result == 'success' &&
+      needs.build.result != 'cancelled' &&
       inputs.upload_release != 'false'
     steps:
       - name: Compute date stamp
@@ -415,7 +415,26 @@ jobs:
           path: artifacts/
           merge-multiple: true
 
+      - name: Determine publish decision
+        id: publish
+        run: |
+          shopt -s nullglob
+          ITBS=(artifacts/*.itb)
+          echo "firmware .itb count: ${#ITBS[@]}"
+          if [ ${#ITBS[@]} -gt 0 ]; then
+            echo "has_firmware=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "published_devices<<EOF"
+              for f in "${ITBS[@]}"; do echo "$(basename "$f")"; done | sort -u
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No firmware artifacts (.itb) found; skipping Release publish (previous release kept)"
+            echo "has_firmware=false" >> "$GITHUB_OUTPUT"
+          fi
+
       - name: Regenerate checksums
+        if: steps.publish.outputs.has_firmware == 'true' || startsWith(github.ref, 'refs/tags/v')
         run: |
           cd artifacts
           find . -maxdepth 1 -type f ! -name 'sha256sums' ! -name 'profiles.json' \
@@ -425,6 +444,7 @@ jobs:
       # 发布成功后清理: 仅删除超过 2 天 (按北京时间日期计) 的旧 Release; 2 天内(含今天与昨天)的成功结果全部保留。
       # 该步骤只在本次构建成功且新 Release 即将创建时执行 (见上方 if), 故清理发生在"新成功结果"产生之后。
       - name: Clean up releases older than 2 days
+        if: steps.publish.outputs.has_firmware == 'true' || startsWith(github.ref, 'refs/tags/v')
         run: |
           TODAY=$(TZ='Asia/Shanghai' date +%Y%m%d)
           TWO_DAYS_AGO=$(TZ='Asia/Shanghai' date -d '-2 days' +%Y%m%d)
@@ -440,6 +460,7 @@ jobs:
           done
 
       - name: Create Release
+        if: steps.publish.outputs.has_firmware == 'true' || startsWith(github.ref, 'refs/tags/v')
         uses: softprops/action-gh-release@v2
         with:
           # v* tag → tag 名即版本号；其余（master 推送/每日同步/手动 dispatch）
@@ -466,6 +487,8 @@ jobs:
             - `*recovery.itb` — 救砖/首次刷机固件（initramfs）
             - `sha256sums` — 校验文件
             - `config-*.config` — 对应设备的完整编译配置
+
+            > 能编的先发、编不了的跳过：未包含的机型为本次构建失败/被上游门禁暂停（见各机型 `paused-llvm-*` 日志产物），不影响已发布机型；上游恢复后下一次定时构建会自动补齐。
           prerelease: false
           files: |
             artifacts/*.itb
