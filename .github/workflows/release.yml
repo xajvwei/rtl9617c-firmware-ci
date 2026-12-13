@@ -117,6 +117,31 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
+      # rust 本地编译 LLVM (v19): 上游 1.96.1 的 ci-llvm 预编译包已被官方删除 (404),
+      # 导致 FTTR 机型 rust host 编译失败。把包内 --set=llvm.download-ci-llvm=true 改为 false,
+      # 让 rust 在 runner 上自己编 LLVM (慢约 10-20 分钟/机型, 但不再依赖已删除的 CI 产物)。
+      # 先用仓库内补丁 (patches/rust-001-disable-download-ci-llvm.patch), 失败再 sed 兜底; 最后硬校验。
+      - name: Force local LLVM build for rust (disable download-ci-llvm)
+        run: |
+          MF=feeds/packages/lang/rust/Makefile
+          [ -f "$MF" ] || { echo "::error::rust Makefile not found at $MF"; exit 1; }
+          if [ -f patches/rust-001-disable-download-ci-llvm.patch ]; then
+            echo "== apply rust ci-llvm patch =="
+            if patch -p1 --forward < patches/rust-001-disable-download-ci-llvm.patch; then
+              echo "patch applied"
+            else
+              echo "::warning::patch failed, falling back to sed"
+              sed -i 's/--set=llvm\.download-ci-llvm=true/--set=llvm.download-ci-llvm=false/' "$MF"
+            fi
+          else
+            echo "::warning::patch file missing, using sed"
+            sed -i 's/--set=llvm\.download-ci-llvm=true/--set=llvm.download-ci-llvm=false/' "$MF"
+          fi
+          if grep -q 'download-ci-llvm=true' "$MF"; then
+            echo "::error::download-ci-llvm still true after patch attempt"; exit 1
+          fi
+          grep -n 'download-ci-llvm' "$MF" || echo "::warning::no download-ci-llvm line found (upstream may have changed; check feed)" 
+
       - name: Generate per-device config
         run: |
           cat > .config <<EOF

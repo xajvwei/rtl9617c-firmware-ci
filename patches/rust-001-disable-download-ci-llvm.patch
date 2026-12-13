@@ -1,0 +1,23 @@
+From: rtl9617c CI
+Subject: rust: build LLVM locally instead of downloading CI artifacts
+
+The prebuilt CI LLVM artifact for rust 1.96.1
+(rust-dev-1.96.1-x86_64-unknown-linux-gnu.tar.xz on
+ci-artifacts.rust-lang.org) was deleted upstream and returns 404,
+which breaks the host rust build for FTTR devices. Build LLVM from
+source instead (download-ci-llvm=false).
+
+Note: paths are relative to the repository root (feeds/packages/...),
+applied with patch -p1 from the workspace root in release.yml.
+
+--- a/feeds/packages/lang/rust/Makefile
++++ b/feeds/packages/lang/rust/Makefile
+@@ -76,7 +76,7 @@
+ 	--release-channel=stable \
+ 	--enable-cargo-native-static \
+ 	--bootstrap-cache-path=$(DL_DIR)/rustc \
+-	--set=llvm.download-ci-llvm=true \
++	--set=llvm.download-ci-llvm=false \
+ 	$(TARGET_CONFIGURE_ARGS)
+ 
+ define Host/Uninstall
