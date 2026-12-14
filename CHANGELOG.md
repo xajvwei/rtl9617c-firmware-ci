@@ -2,6 +2,12 @@
 
 > 工作流 `.github/workflows/release.yml` 版本演进（仅记录本仓库自 fork 后的定制，最后更新 2026-12-14）
 
+## v27（2026-12-14 晚）— 修正 rust 整包 PKG_HASH（v23 误填组件包哈希）
+
+- **问题**：run `49296908225`（仅重编 5 个 FTTR 机型）4 台已完成机型全部在 rust host 构建的下载校验处失败：`Hash of the downloaded file does not match (file: be1816e7…, requested: 5c846ebc…)`。原因是 v23 升版时把 channel 清单里**组件包** `rust-src-1.98.1.tar.xz`（5.7MB，仅标准库源码，非完整编译器源码）的 `xz_hash` 误填为 `PKG_HASH`，而上游 `PKG_SOURCE` 下载的是**整包** `rustc-1.98.1-src.tar.xz`（244MB）。
+- **改法**：`PKG_HASH` 改为整包的官方校验值 `be1816e7f6c40abb90245ad6e024bed2a7e88d7dda4561e4d5470207df616b9f`（已与官方 `.sha256` sidecar 核对：`https://static.rust-lang.org/dist/rustc-1.98.1-src.tar.xz.sha256`）。其余（探测门禁 1.98.1、补丁刷新、按机型过滤、部分发布）不变。本地模拟升版脚本通过。
+- **说明**：1.98.1 的 CI LLVM 产物本身存活（探测 200），本次失败与各 runner 从官方主源下载整包无关——下载完整（100% 233M）后仅在哈希校验被删，属配置取值错误，非网络问题。修正后将仅重编 5 个 FTTR 机型验证。
+
 ## v26（2026-12-14 晚）— 过滤门输出值修正（纯 true/false）
 
 - **问题**：v25 的 `Profile gate` 往 `$GITHUB_OUTPUT` 写了带注释的值（如 `in_scope=true (selected)`），后续步骤条件 `in_scope == 'true'` 全部不匹配，导致 run `49295799328` 8 个机型只跑了门步骤就结束、零固件（发布判定正确地跳过了发版，Release 未受影响）。
