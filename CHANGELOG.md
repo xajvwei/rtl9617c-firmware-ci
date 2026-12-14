@@ -2,6 +2,12 @@
 
 > 工作流 `.github/workflows/release.yml` 版本演进（仅记录本仓库自 fork 后的定制，最后更新 2026-12-14）
 
+## v25（2026-12-14 晚）— only_profiles 改为步骤级过滤（修正 v24 的 422）
+
+- **问题**：v24 把 `only_profiles` 过滤写进了 job 级 `if` 并引用 `matrix.profile`，GitHub 拒绝触发（HTTP 422：`Unrecognized named-value: 'matrix'`）。该版从未成功跑过任何构建。
+- **改法**：新增第一步 `Profile gate (only_profiles)` 计算 `in_scope`（空 = 全部；逗号分隔精确匹配、自动去空格），其余全部步骤加 `in_scope == 'true'` 守卫（与既有 LLVM 门禁条件叠加）。不在范围内的机型只跑这一步即结束，不检出、不装依赖、不产生固件产物。
+- **其余不变**：rust 1.98.1 升版 + 0001 补丁刷新/删除 0002（v23/v24 内容）全部保留；定时全量构建不受影响。
+
 ## v24（2026-12-14 晚）— rust 补丁刷新（0001）+ 手动按机型过滤重编
 
 - **0001 补丁刷新**：1.98.1 的 `src/bootstrap/Cargo.toml` 与 1.96.1 上下文已漂移（`tar` 行去掉 `features=["xattr"]`、`xz2` 后新增 `tempfile` 行、`sysinfo` 0.38.4→0.39.2），上游 1.96.1 包内的 0001 补丁在 1.98.1 上打不上（Hunk FAILED）。升版步骤现同步整文件覆盖为实测可打的刷新版（`@@ -54,9 +54,9 @@`，仅改 xz2 一行）；0002（AtomicExpand，仅 PowerPC e500v2）对 aarch64 无用，删除避免无谓风险。本地模拟：生成补丁在 1.98.1 原始文件上 rc=0 打上、第 57 行为目标行。
