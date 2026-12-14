@@ -156,6 +156,11 @@ jobs:
       # 包内补丁处理见下方 v24 段 (刷新 0001 / 删除 0002)。兼容性: FTTR 为 edition2021、无 rust-version 下限,
       # 1.98.1 高于当前 1.96.1, 向上兼容。哈希取自官方 channel 清单 rust-src 的 xz_hash,
       # 构建时由 upstream-hash 校验兜底 (见 sed 后 grep 复核)。
+      # v27 修正: PKG_HASH 必须对应 PKG_SOURCE 的整包文件
+      # rustc-1.98.1-src.tar.xz (244MB), 其官方 .sha256 为 be1816e7...;
+      # v23 误填了组件包 rust-src-1.98.1.tar.xz (5.7MB) 的 xz_hash 5c846ebc,
+      # 导致下载校验 Hash mismatch (run 49296908225 四台 FTTR 机型全失败于此)。
+      # 1.98.1 release 的 CI LLVM 产物本身仍存活, 探测门禁不变。
       - name: Bump rust package to 1.98.1 (fix deleted CI LLVM artifact)
         if: steps.profgate.outputs.in_scope == 'true'
         run: |
@@ -163,9 +168,9 @@ jobs:
           [ -f "$MF" ] || { echo "::error::rust Makefile not found at $MF"; exit 1; }
           echo "rust version before: $(grep -E '^PKG_VERSION' "$MF")"
           sed -i 's/^PKG_VERSION:=.*/PKG_VERSION:=1.98.1/' "$MF"
-          sed -i 's/^PKG_HASH:=.*/PKG_HASH:=5c846ebcebcc7e2e0777a4cdaa12051691593f16a7e94edbae5e6241cc62d98c/' "$MF"
+          sed -i 's/^PKG_HASH:=.*/PKG_HASH:=be1816e7f6c40abb90245ad6e024bed2a7e88d7dda4561e4d5470207df616b9f/' "$MF"
           echo "rust version after:  $(grep -E '^PKG_VERSION' "$MF")"
-          grep -E '^PKG_HASH' "$MF" | grep -q 5c846ebcebcc7e2e0777a4cdaa12051691593f16a7e94edbae5e6241cc62d98c || { echo "::error::PKG_HASH update failed"; exit 1; }
+          grep -E '^PKG_HASH' "$MF" | grep -q be1816e7f6c40abb90245ad6e024bed2a7e88d7dda4561e4d5470207df616b9f || { echo "::error::PKG_HASH update failed"; exit 1; }
           # 同步 CI LLVM 公告: 若上游后续改默认, 此处仅打印现值供日志追溯
           grep -n 'download-ci-llvm' "$MF" || true
           # 0001 补丁刷新 (v24): 上游 1.96.1 的 0001 补丁上下文已漂移
