@@ -382,15 +382,21 @@ jobs:
           COPIED=0
           while read -r m; do
             [ -n "$m" ] || continue
-            f=$(find bin/targets -path "*/packages/*" -name "${m}_*.apk" 2>/dev/null | head -1)
+            f=$(find bin/packages -name "${m}-*.apk" 2>/dev/null | head -1); [ -n "$f" ] || f=$(find bin -name "${m}-*.apk" 2>/dev/null | head -1)
             if [ -n "$f" ]; then cp -v "$f" files/www/kmods/; COPIED=$((COPIED+1)); else echo "::warning::候选 $m 无 .apk 产物, 跳过"; fi
           done < /tmp/candidates.txt
           echo "已复制 $COPIED 个 .apk 到 files/www/kmods"
           ls files/www/kmods/ | head -30
+          echo "== bin/packages 下 .apk 产物抽样 (路径诊断) =="
+          find bin/packages -name "*.apk" 2>/dev/null | head -10 || true
+          find bin/packages -name "*.apk" 2>/dev/null | wc -l || true
+          # 硬校验 (v28): 本地仓库为空即整机型失败, 避免发出无仓库的空固件
+          if [ "$COPIED" -eq 0 ]; then echo "::error::本地 kmod 仓库为空 (COPIED=0); 检查上方 bin/packages 抽样与查找路径"; exit 1; fi
           APK=$(command -v apk || find staging_dir bin -name apk -type f 2>/dev/null | head -1)
           if [ -n "$APK" ]; then
             echo "host apk: $APK"
-            (cd files/www/kmods && "$APK" index --allow-untrusted -o packages.adb *.apk) && echo "packages.adb 生成 OK" || echo "::warning::apk index 生成失败"
+            case "$APK" in /*) ;; *) APK="$(pwd)/$APK";; esac
+            (cd files/www/kmods && "$APK" index --allow-untrusted -o packages.adb *.apk) && echo "packages.adb 生成 OK" || { echo "::error::apk index 生成失败"; exit 1; }
           else
             echo "::warning::host apk 未找到, packages.adb 未生成 (staging_dir/host/bin/apk)"
           fi
@@ -456,6 +462,7 @@ jobs:
           # 本地 kmod 仓库清单 (便于Release复核: 固件/www/kmods 内容与索引大小)
           ls -lh files/www/kmods/ > "$OUT/kmods-${{ matrix.display }}.list" 2>/dev/null || true
           du -sh files/www/kmods >> "$OUT/kmods-${{ matrix.display }}.list" 2>/dev/null || true
+          ls -lh files/www/kmods/packages.adb >> "$OUT/kmods-${{ matrix.display }}.list" 2>/dev/null || echo "packages.adb MISSING" >> "$OUT/kmods-${{ matrix.display }}.list"
           # 构建日志（失败时用于排查）
           shopt -s globstar nullglob
           for f in logs/**/*; do
@@ -575,6 +582,18 @@ jobs:
             - `*recovery.itb` — 救砖/首次刷机固件（initramfs）
             - `sha256sums` — 校验文件
             - `config-*.config` — 对应设备的完整编译配置
+
+            ## 内置本地 kmod 仓库（/www/kmods/）用法
+            固件内置了一个只含内核模块的本地软件源：后期软件（Passwall2 / OpenClash / VPN / Tailscale / VNT 等）所需的 kmod 已预编译成 `.apk` 放进固件的 `/www/kmods/`（索引为同目录 `packages.adb`），主线软件自身需要的 kmod 仍由依赖关系自动留在固件里。首启脚本已自动注册软件源 `@local http://127.0.0.1/kmods`（由 uhttpd 提供），需要时直接安装即可，例如：
+
+            ```sh
+            apk add --allow-untrusted kmod-tun          # 按需把某个模块装进系统
+            apk add --allow-untrusted kmod-nft-tproxy   # 索引未签名, 需加 --allow-untrusted
+            ```
+
+            - 仓库内容（每机型一份，按该机型 DTS 条件筛选）：`kmods-<设备>.list` 见各机型的构建产物；包含 tun / nft 透明代理 / WireGuard / IPsec / 隧道 / NAT 辅助 / 存储 / USB（仅带 USB 口机型）等候选模块。
+            - 与固件版本严格绑定：仓库里的 `.apk` 与同版固件内核 vermagic 对应，**跨版本不可混装**；升级固件即整套替换仓库。
+            - 卸载/不用时：`apk del kmod-xxx` 即可；不安装任何模块时它们只占固件内一个目录，不影响系统运行。
 
             > 能编的先发、编不了的跳过：未包含的机型为本次构建失败/被上游门禁暂停（见各机型 `paused-llvm-*` 日志产物），不影响已发布机型；上游恢复后下一次定时构建会自动补齐。
           prerelease: false
