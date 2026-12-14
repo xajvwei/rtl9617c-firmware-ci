@@ -2,6 +2,11 @@
 
 > 工作流 `.github/workflows/release.yml` 版本演进（仅记录本仓库自 fork 后的定制，最后更新 2026-12-14）
 
+## v26（2026-12-14 晚）— 过滤门输出值修正（纯 true/false）
+
+- **问题**：v25 的 `Profile gate` 往 `$GITHUB_OUTPUT` 写了带注释的值（如 `in_scope=true (selected)`），后续步骤条件 `in_scope == 'true'` 全部不匹配，导致 run `49295799328` 8 个机型只跑了门步骤就结束、零固件（发布判定正确地跳过了发版，Release 未受影响）。
+- **改法**：`in_scope` 只写纯 `true`/`false`，原因改单独写 `in_scope_reason` 输出供日志查看。门匹配逻辑本身已验证正确（13:20 的日志输出 `in_scope=true (selected)`、`tianyi_tyfza1_2p5g` 在过滤列表中）。
+
 ## v25（2026-12-14 晚）— only_profiles 改为步骤级过滤（修正 v24 的 422）
 
 - **问题**：v24 把 `only_profiles` 过滤写进了 job 级 `if` 并引用 `matrix.profile`，GitHub 拒绝触发（HTTP 422：`Unrecognized named-value: 'matrix'`）。该版从未成功跑过任何构建。
