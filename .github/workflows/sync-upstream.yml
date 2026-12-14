@@ -1,14 +1,18 @@
 name: Sync Upstream
 # 每天自动同步上游 crysister/rtl9617c-immortalwrt master 到本仓库。
-# 合并推送 master 后会自动触发 Build Firmware Release 工作流：
-# 完整编译并发布以日期（YYMMDD）为版本号的正式 Release。
+# 合并推送 master 后，主动用 workflow_dispatch API 触发 Build Firmware Release 编译发布。
+# 注意：本仓库是 fork，fork 的 schedule 默认禁用且易被 GitHub 丢弃；且 GITHUB_TOKEN 的
+# push 不会触发新工作流（release.yml 也已关闭 push 触发），故必须用 dispatch 串联链路，
+# 确保同步成功后一定进入编译，不依赖 Build 自己的 schedule。
 on:
   schedule:
     - cron: '0 22 * * *'  # UTC 22:00 = 北京时间每天早上 06:00
+    - cron: '30 22 * * *' # 备用触发（北京 06:30），主时间点被 GitHub 丢弃时兜底
   workflow_dispatch:  # 手动触发
 
 permissions:
   contents: write
+  actions: write  # 允许同步成功后用 GITHUB_TOKEN 调 workflow_dispatch API 触发编译
 
 concurrency:
   group: sync-upstream
@@ -62,6 +66,18 @@ jobs:
       - name: Push synced master
         if: steps.merge.outputs.merged == 'true'
         run: git push origin master
+
+      - name: Trigger Build Firmware Release
+        if: steps.merge.outputs.merged == 'true'
+        run: |
+          echo "同步完成，正在用 workflow_dispatch 触发 Build Firmware Release..."
+          curl -s -f -X POST \
+            -H "Accept: application/vnd.github+json" \
+            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
+            -H "X-GitHub-Api-Version: 2022-11-28" \
+            https://api.github.com/repos/${{ github.repository }}/actions/workflows/release.yml/dispatches \
+            -d '{"ref":"master","inputs":{"upload_release":"true"}}'
+          echo "已 dispatch 编译工作流"
 
       - name: Report merge conflicts
         if: steps.merge.outputs.merged == 'false'
