@@ -7,6 +7,11 @@ on:
   # 仅手动触发 / v* tag (push 触发会误跑全量编译, 故关闭 push 触发)
   workflow_dispatch:
     inputs:
+      only_profiles:
+        description: 'Only build these profiles (comma-separated matrix.profile values); empty = all 8'
+        required: false
+        default: ''
+        type: string
       upload_release:
         description: '构建完成后发布正式 Release（日期版本号）'
         required: false
@@ -31,10 +36,16 @@ jobs:
   build:
     name: Build ${{ matrix.display }}
     # 仅 master 分支、v* tag 与手动触发执行（其他分支推送跳过）
+    # only_profiles (v24): manual dispatch may rebuild a subset of profiles only.
+    # Empty input / non-dispatch events keep the original full-matrix behaviour.
+    # (delimiter-wrapped contains avoids substring false positives)
     if: >-
-      github.event_name == 'workflow_dispatch' ||
+      (github.event_name == 'workflow_dispatch' ||
       github.ref == 'refs/heads/master' ||
-      startsWith(github.ref, 'refs/tags/v')
+      startsWith(github.ref, 'refs/tags/v')) &&
+      (github.event_name != 'workflow_dispatch' ||
+      inputs.only_profiles == '' ||
+      contains(format(',{0},', inputs.only_profiles), format(',{0},', matrix.profile)))
     # 固定 24.04：wfo/pe-offload 固件构建需要 clang-18/lld-18（Makefile 优先选用带版本号工具），
     # ubuntu-latest 只有 clang 20+，其 lld orphan-section 处理会导致 PE code overlaps mailbox 链接失败
     runs-on: ubuntu-24.04
@@ -120,8 +131,7 @@ jobs:
       # rust 版本升级 (v23): 1.96.1 的 CI LLVM 产物已被官方删除 (404/delete-marker),
       # 升到 1.98.1 (2026-09-03 发布, CI LLVM 产物实测存活 200)。仅改 PKG_VERSION/PKG_HASH,
       # 其余构建参数 (download-ci-llvm=true 在线下载、x.py --ci false、RUSTflags) 保持上游原样;
-      # 包内补丁 0001(xz2)/0002(AtomicExpand, 仅 PowerPC) 对 aarch64 无影响,
-      # 由 OpenWrt quilt 自动应用。兼容性: FTTR 为 edition2021、无 rust-version 下限,
+      # 包内补丁处理见下方 v24 段 (刷新 0001 / 删除 0002)。兼容性: FTTR 为 edition2021、无 rust-version 下限,
       # 1.98.1 高于当前 1.96.1, 向上兼容。哈希取自官方 channel 清单 rust-src 的 xz_hash,
       # 构建时由 upstream-hash 校验兜底 (见 sed 后 grep 复核)。
       - name: Bump rust package to 1.98.1 (fix deleted CI LLVM artifact)
@@ -135,6 +145,29 @@ jobs:
           grep -E '^PKG_HASH' "$MF" | grep -q 5c846ebcebcc7e2e0777a4cdaa12051691593f16a7e94edbae5e6241cc62d98c || { echo "::error::PKG_HASH update failed"; exit 1; }
           # 同步 CI LLVM 公告: 若上游后续改默认, 此处仅打印现值供日志追溯
           grep -n 'download-ci-llvm' "$MF" || true
+          # 0001 补丁刷新 (v24): 上游 1.96.1 的 0001 补丁上下文已漂移
+          # (tar 行去掉 xattr、xz2 后新增 tempfile、sysinfo 0.38.4→0.39.2), 对 1.98.1 的
+          # src/bootstrap/Cargo.toml 打不上 (Hunk FAILED)。此处整文件覆盖为实测可打的刷新版;
+          # 0002 (AtomicExpand) 仅 PowerPC e500v2, 对 aarch64 无用, 删除避免无谓风险。
+          PDIR=feeds/packages/lang/rust/patches
+          ls -l "$PDIR" || true
+          cat > "$PDIR/0001-Update-xz2-and-use-it-static.patch" <<'RUSTPATCH'
+          --- a/src/bootstrap/Cargo.toml
+          +++ b/src/bootstrap/Cargo.toml
+          @@ -54,9 +54,9 @@
+           termcolor = "1.4"
+           toml = "0.5"
+           walkdir = "2.4"
+          -xz2 = "0.1"
+          +xz2 = { version = "0.1", features = ["static"] }
+           tempfile = "3.15.0"
+           
+           # Dependencies needed by the build-metrics feature
+           sysinfo = { version = "0.39.2", default-features = false, optional = true, features = ["system"] }
+          RUSTPATCH
+          rm -f "$PDIR/0002-AtomicExpand-keep-the-release-fence-out-of-the-reserv.patch"
+          ls -l "$PDIR"
+          grep -n 'xz2' "$PDIR/0001-Update-xz2-and-use-it-static.patch" || true
 
       # rust LLVM 门禁 (v21/v23): 上游拉成功才编, 拉失败当天暂停编译并留日志, 不做本地编译 (用户决定)。
       # 仅 FTTR 机型需要 rust host; 探测对象是 rust 1.98.1 的 CI LLVM 预编译包。非 FTTR 机型跳过探测直接编。
