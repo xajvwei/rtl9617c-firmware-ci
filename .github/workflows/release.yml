@@ -66,7 +66,7 @@ jobs:
             display: youhua-pt1570-r10
 
     steps:
-      # only_profiles (v24/v25): 第一步计算该机型是否在本次手动触发范围内。
+      # only_profiles (v25/v26): 第一步计算该机型是否在本次手动触发范围内。
       # job 级 if 里引用 matrix 会触发 422 解析错误(已实测), 故改步骤级过滤:
       # 不在范围内的机型只跑这一步即结束(不检出、不装依赖), 不产出固件产物。
       - name: Profile gate (only_profiles)
@@ -77,11 +77,14 @@ jobs:
           PROFILE="${{ matrix.profile }}"
           echo "only_profiles=[$ONLY] profile=$PROFILE"
           if [ -z "$ONLY" ]; then
-            echo "in_scope=true (empty filter = all profiles)" >> "$GITHUB_OUTPUT"
+            echo "in_scope=true" >> "$GITHUB_OUTPUT"
+            echo "in_scope_reason=empty filter = all profiles" >> "$GITHUB_OUTPUT"
           elif printf '%s' ",$ONLY," | grep -q ",$PROFILE,"; then
-            echo "in_scope=true (selected)" >> "$GITHUB_OUTPUT"
+            echo "in_scope=true" >> "$GITHUB_OUTPUT"
+            echo "in_scope_reason=selected" >> "$GITHUB_OUTPUT"
           else
-            echo "in_scope=false (skip this profile; not in only_profiles)" >> "$GITHUB_OUTPUT"
+            echo "in_scope=false" >> "$GITHUB_OUTPUT"
+            echo "in_scope_reason=skip (not in only_profiles)" >> "$GITHUB_OUTPUT"
           fi
           cat "$GITHUB_OUTPUT"
 
