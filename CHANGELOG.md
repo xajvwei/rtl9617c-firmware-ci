@@ -1,3 +1,11 @@
+## v28（2026-12-15 凌晨）— 修复 /www/kmods 本地仓库为空 + 索引生成失败；Release 增加本地仓库用法
+
+- **问题发现**：核查 v27 产物时发现 `kmods-tianyi-tyfza1-2.5g.list` 显示 `files/www/kmods` 总量仅 4.0K（空目录）。查 run `49319249912` 的 job 日志：打包步骤「已复制 0 个 .apk」、149 条「候选无 .apk 产物」警告，且 host apk 用相对路径 `staging_dir/host/bin/apk` 在 `cd` 后找不到、`packages.adb` 未生成。**即 v18 方案的代码已进工作流，但实际未落地进固件**（主线依赖的 kmod 因 `.config` 里为 `=m`，未被自动拉起为 `=y` 者不在固件内）。
+- **根因**：① 文件名模式写成 `${m}_*.apk`，而 OpenWrt 产物名为 `kmod-xxx-版本.apk`（连字符）；② 查找路径写 `bin/targets/.../packages/`，真实产出在 `bin/packages/<arch>/`；③ host apk 二进制用相对路径，`cd files/www/kmods` 后失效。
+- **修复**：查找改为 `bin/packages` 下 `${m}-*.apk`（找不到再全 `bin/` 兜底）；复制后打印 `bin/packages` 抽样作诊断；`COPIED=0` 直接报错退出（本地仓库为空整机型失败，绝不发出空仓库固件）；host apk 先转绝对路径再 `cd`，索引生成失败亦直接报错；收集步骤的 `.list` 增加 `packages.adb` 大小校验行（缺失记 `MISSING`）。
+- **Release 说明**：发布模板新增「内置本地 kmod 仓库（/www/kmods/）用法」一节（软件源已注册、按需 `apk add --allow-untrusted kmod-xxx`、与同版固件 vermagic 绑定、卸载方法）；当前 Release `202612150136` 的描述已同步补上该节（并注明该版固件内仓库为空、修复见 v28 后需重编）。
+- **验证**：本地模拟假 bin 树通过（正确路径命中 2 个包、缺失项警告跳过、空仓库时硬校验退出）。
+
 # xajvwei/rtl9617c-firmware-ci 变更记录
 
 > 工作流 `.github/workflows/release.yml` 版本演进（仅记录本仓库自 fork 后的定制，最后更新 2026-12-14）
