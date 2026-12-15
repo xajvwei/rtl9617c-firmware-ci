@@ -336,11 +336,11 @@ jobs:
         run: |
           mkdir -p files/etc/profile.d files/etc/uci-defaults files/sbin
           # 工作目录即 workspace 时源与目标是同一文件，cp 会报错，故加 src!=dst 保护
-          for f in files/etc/profile.d/99-system-info.sh files/etc/uci-defaults/99-set-timezone-luci-zh.sh files/sbin/tempinfo files/etc/uci-defaults/99-kmod-localrepo.sh files/etc/uci-defaults/99-memory-optimize.sh; do
+          for f in files/etc/profile.d/99-system-info.sh files/etc/uci-defaults/99-set-timezone-luci-zh.sh files/sbin/tempinfo files/etc/uci-defaults/99-kmod-localrepo.sh; do
             [ -e "${GITHUB_WORKSPACE}/$f" ] || continue
             [ "${GITHUB_WORKSPACE}/$f" != "$PWD/$f" ] && cp -v "${GITHUB_WORKSPACE}/$f" "$f" || echo "skip (same file): $f"
           done
-          chmod 755 files/etc/profile.d/99-system-info.sh files/etc/uci-defaults/99-set-timezone-luci-zh.sh files/sbin/tempinfo files/etc/uci-defaults/99-kmod-localrepo.sh files/etc/uci-defaults/99-memory-optimize.sh 2>/dev/null || true
+          chmod 755 files/etc/profile.d/99-system-info.sh files/etc/uci-defaults/99-set-timezone-luci-zh.sh files/sbin/tempinfo files/etc/uci-defaults/99-kmod-localrepo.sh 2>/dev/null || true
           ls -l files/etc/profile.d/ files/etc/uci-defaults/ files/sbin/
           head -1 files/etc/profile.d/99-system-info.sh
           cat files/etc/uci-defaults/99-set-timezone-luci-zh.sh
@@ -396,7 +396,7 @@ jobs:
           if [ -n "$APK" ]; then
             echo "host apk: $APK"
             case "$APK" in /*) ;; *) APK="$(pwd)/$APK";; esac
-            (cd files/www/kmods && "$APK" index --allow-untrusted -o packages.adb *.apk) && echo "packages.adb 生成 OK" || { echo "::error::apk index 生成失败"; exit 1; }
+            (cd files/www/kmods && "$APK" --allow-untrusted mkndx --output packages.adb *.apk) && echo "packages.adb 生成 OK" || { echo "::error::apk mkndx 生成 packages.adb 失败 (apk-tools 3 用 mkndx, 非 index; 检查上方 host apk 与 .apk 产物)"; exit 1; }
           else
             echo "::warning::host apk 未找到, packages.adb 未生成 (staging_dir/host/bin/apk)"
           fi
@@ -584,12 +584,15 @@ jobs:
             - `config-*.config` — 对应设备的完整编译配置
 
             ## 内置本地 kmod 仓库（/www/kmods/）用法
-            固件内置了一个只含内核模块的本地软件源：后期软件（Passwall2 / OpenClash / VPN / Tailscale / VNT 等）所需的 kmod 已预编译成 `.apk` 放进固件的 `/www/kmods/`（索引为同目录 `packages.adb`），主线软件自身需要的 kmod 仍由依赖关系自动留在固件里。首启脚本已自动注册软件源 `@local http://127.0.0.1/kmods`（由 uhttpd 提供），需要时直接安装即可，例如：
+            固件内置了一个只含内核模块的本地软件源：后期软件（Passwall2 / OpenClash / VPN / Tailscale / VNT 等）所需的 kmod 已预编译成 `.apk` 放进固件的 `/www/kmods/`（索引为同目录 `packages.adb`），主线软件自身需要的 kmod 仍由依赖关系自动留在固件里。首启脚本已把本地源写入 `/etc/apk/repositories.d/local-kmods.list`（无 tag 的 `ndx` 行，直接指向 `http://127.0.0.1/kmods/packages.adb`，由 uhttpd 提供），按需安装即可：
 
             ```sh
-            apk add --allow-untrusted kmod-tun          # 按需把某个模块装进系统
-            apk add --allow-untrusted kmod-nft-tproxy   # 索引未签名, 需加 --allow-untrusted
+            apk update
+            apk --allow-untrusted add kmod-tun          # 按需把某个模块装进系统
+            apk --allow-untrusted add kmod-nft-tproxy   # 索引未签名, --allow-untrusted 为全局选项, 放在 add 前
             ```
+
+            也可直接装本地文件：`apk --allow-untrusted add /www/kmods/kmod-wireguard-*.apk`。
 
             - 仓库内容（每机型一份，按该机型 DTS 条件筛选）：`kmods-<设备>.list` 见各机型的构建产物；包含 tun / nft 透明代理 / WireGuard / IPsec / 隧道 / NAT 辅助 / 存储 / USB（仅带 USB 口机型）等候选模块。
             - 与固件版本严格绑定：仓库里的 `.apk` 与同版固件内核 vermagic 对应，**跨版本不可混装**；升级固件即整套替换仓库。

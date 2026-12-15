@@ -1,3 +1,13 @@
+## v29（2026-12-15 下午）— 撤销内存优化 + 修复 kmod 本地仓库编译与安装；新版 system_info.sh 同步 [skip ci]
+
+- **今天为什么没有固件**：今天并非没编译，而是 11:23（北京）手动触发的 run `49454561851` 8 个机型全部失败在步骤 14「Compile candidate kmods and stage /www/kmods」，Publish Release 判定零固件 → 跳过发版；且 fork 的 06:00 定时链当天未触发（v17 已注明 schedule 不可靠、需要同步成功后 dispatch 兜底）。
+- **失败根因**：v28 把路径/文件名修对后 `.apk` 已能复制进 `files/www/kmods`（`COPIED>0`，无「本地 kmod 仓库为空」报错），但索引命令用了 `apk index --allow-untrusted -o packages.adb *.apk`。apk-tools 3 的 `index` 是旧版 v2 索引（APKINDEX.tar.gz）用 applet，v3 索引 `packages.adb` 必须用 `apk mkndx`（见 OpenWrt `package/Makefile` 的 `merge-index`/`index` 规则与 `apk-mkndx(8)`）。v28 同时把「索引生成失败」改成硬失败，于是 8 个机型全部被 `::error::apk index 生成失败` 终止，Compile firmware 全部 skipped、build.log 也没生成（upload-artifact 报「No files were found with the provided path: build.log」）。
+- **构建侧修复**：`release.yml` 索引命令改为 `apk --allow-untrusted mkndx --output packages.adb *.apk`（`--allow-untrusted` 为全局选项，按 `apk(8)` 放在 applet 前；`-o` 等价 `--output`）；错误信息同步改「apk mkndx 生成 packages.adb 失败」。
+- **设备侧 kmod 本地安装修复**（`files/etc/uci-defaults/99-kmod-localrepo.sh`）：① apk-tools 3 只读 `/etc/apk/repositories.d/*.list`（`doc/apk-repositories.5.scd`、`src/database.c` 的 `file_not_dot_list`），原来写的 `local-kmods.conf` 根本不被读取；② 原来用 `@local` 标签，带 tag 的源「should not be used by default」，普通 `apk add kmod-xxx` 找不到包；③ 改为无 tag 的 `ndx http://127.0.0.1/kmods/packages.adb`，直接指向索引文件，包按 `${name}-${version}.apk` 从同目录取。脚本幂等覆盖 `.list` 并删除旧 `.conf`；注释里给出 `apk update && apk --allow-untrusted add kmod-xxx` 的用法。Release 模板的「内置本地 kmod 仓库用法」一节同步改为该写法。
+- **撤销内存优化**（用户决定：对比其他版本内存占用差不多）：删除 `files/etc/uci-defaults/99-memory-optimize.sh`，并从 `release.yml` 的 overlay 准备步骤（for 列表与 chmod 列表）移除引用；等同回滚今早 `677f3cf` 与 `883bdd5` 两个提交的效果，其余今日改动（luci feed `5ee584a3`、新版 system_info、printf 兼容修复）保留。
+- **新版脚本同步**：`scripts/system_info.sh` 同步为 `files/etc/profile.d/99-system-info.sh` 的 ash 兼容版（`printf` 输出、仅 TTY 时发颜色码、`/etc/openwrt_release` 读取守卫、算术默认值），源码与实际编入固件的脚本不再分叉。
+- **编译安排**：`push` 触发已在 v18 关闭，本次提交不会自动编译；修完后需到 Actions → Build Firmware Release → Run workflow 手动触发（可只填 `only_profiles` 先验证 1 个机型），或等下一次 06:00 定时。
+
 ## v28（2026-12-15 凌晨）— 修复 /www/kmods 本地仓库为空 + 索引生成失败；Release 增加本地仓库用法
 
 - **问题发现**：核查 v27 产物时发现 `kmods-tianyi-tyfza1-2.5g.list` 显示 `files/www/kmods` 总量仅 4.0K（空目录）。查 run `49319249912` 的 job 日志：打包步骤「已复制 0 个 .apk」、149 条「候选无 .apk 产物」警告，且 host apk 用相对路径 `staging_dir/host/bin/apk` 在 `cd` 后找不到、`packages.adb` 未生成。**即 v18 方案的代码已进工作流，但实际未落地进固件**（主线依赖的 kmod 因 `.config` 里为 `=m`，未被自动拉起为 `=y` 者不在固件内）。
