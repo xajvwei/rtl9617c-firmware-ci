@@ -336,11 +336,11 @@ jobs:
         run: |
           mkdir -p files/etc/profile.d files/etc/uci-defaults files/sbin
           # 工作目录即 workspace 时源与目标是同一文件，cp 会报错，故加 src!=dst 保护
-          for f in files/etc/profile.d/99-system-info.sh files/etc/uci-defaults/99-set-timezone-luci-zh.sh files/sbin/tempinfo files/etc/uci-defaults/99-kmod-localrepo.sh; do
+          for f in files/etc/profile.d/99-system-info.sh files/etc/uci-defaults/99-set-timezone-luci-zh.sh files/sbin/tempinfo files/etc/uci-defaults/99-kmod-localrepo.sh files/etc/uci-defaults/99-memory-optimize.sh; do
             [ -e "${GITHUB_WORKSPACE}/$f" ] || continue
             [ "${GITHUB_WORKSPACE}/$f" != "$PWD/$f" ] && cp -v "${GITHUB_WORKSPACE}/$f" "$f" || echo "skip (same file): $f"
           done
-          chmod 755 files/etc/profile.d/99-system-info.sh files/etc/uci-defaults/99-set-timezone-luci-zh.sh files/sbin/tempinfo files/etc/uci-defaults/99-kmod-localrepo.sh 2>/dev/null || true
+          chmod 755 files/etc/profile.d/99-system-info.sh files/etc/uci-defaults/99-set-timezone-luci-zh.sh files/sbin/tempinfo files/etc/uci-defaults/99-kmod-localrepo.sh files/etc/uci-defaults/99-memory-optimize.sh 2>/dev/null || true
           ls -l files/etc/profile.d/ files/etc/uci-defaults/ files/sbin/
           head -1 files/etc/profile.d/99-system-info.sh
           cat files/etc/uci-defaults/99-set-timezone-luci-zh.sh
