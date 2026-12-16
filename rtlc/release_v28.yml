@@ -1,0 +1,604 @@
+name: Build Firmware Release
+
+on:
+  # 每日定时构建（UTC 22:00 = 北京次日 06:00），在上游同步（04:00）之后
+  schedule:
+    - cron: '0 22 * * *'
+  # 仅手动触发 / v* tag (push 触发会误跑全量编译, 故关闭 push 触发)
+  workflow_dispatch:
+    inputs:
+      only_profiles:
+        description: 'Only build these profiles (comma-separated matrix.profile values); empty = all 8'
+        required: false
+        default: ''
+        type: string
+      upload_release:
+        description: '构建完成后发布正式 Release（日期版本号）'
+        required: false
+        default: 'true'
+        type: choice
+        options:
+          - 'true'
+          - 'false'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  BOARD: rtl9617c
+  SUBTARGET: generic
+
+jobs:
+  build:
+    name: Build ${{ matrix.display }}
+    # 仅 master 分支、v* tag 与手动触发执行（其他分支推送跳过）
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      github.ref == 'refs/heads/master' ||
+      startsWith(github.ref, 'refs/tags/v')
+    # 固定 24.04：wfo/pe-offload 固件构建需要 clang-18/lld-18（Makefile 优先选用带版本号工具），
+    # ubuntu-latest 只有 clang 20+，其 lld orphan-section 处理会导致 PE code overlaps mailbox 链接失败
+    runs-on: ubuntu-24.04
+    timeout-minutes: 360
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - profile: youhua_pt1500_h10_2p5g
+            display: youhua-pt1500-h10
+          - profile: youhua_pt1500_h01_2p5g
+            display: youhua-pt1500-h01
+          - profile: youhua_pt1570_h10_cu_2p5g
+            display: youhua-pt1570-h10-cu
+          - profile: tianyi_tyfza1_2p5g
+            display: tianyi-tyfza1-2.5g
+          - profile: tianyi_tyfza1_4ge
+            display: tianyi-tyfza1-4ge
+          - profile: tianyi_tyfza1_2p5g_asic
+            display: tianyi-tyfza1-2.5g-asic
+          - profile: tianyi_tyfza1_4ge_asic
+            display: tianyi-tyfza1-4ge-asic
+          - profile: youhua_pt1570_r10_4ge
+            display: youhua-pt1570-r10
+
+    steps:
+      # only_profiles (v25/v26): 第一步计算该机型是否在本次手动触发范围内。
+      # job 级 if 里引用 matrix 会触发 422 解析错误(已实测), 故改步骤级过滤:
+      # 不在范围内的机型只跑这一步即结束(不检出、不装依赖), 不产出固件产物。
+      - name: Profile gate (only_profiles)
+        id: profgate
+        run: |
+          ONLY="${{ inputs.only_profiles }}"
+          ONLY=$(printf '%s' "$ONLY" | tr -d ' \t')
+          PROFILE="${{ matrix.profile }}"
+          echo "only_profiles=[$ONLY] profile=$PROFILE"
+          if [ -z "$ONLY" ]; then
+            echo "in_scope=true" >> "$GITHUB_OUTPUT"
+            echo "in_scope_reason=empty filter = all profiles" >> "$GITHUB_OUTPUT"
+          elif printf '%s' ",$ONLY," | grep -q ",$PROFILE,"; then
+            echo "in_scope=true" >> "$GITHUB_OUTPUT"
+            echo "in_scope_reason=selected" >> "$GITHUB_OUTPUT"
+          else
+            echo "in_scope=false" >> "$GITHUB_OUTPUT"
+            echo "in_scope_reason=skip (not in only_profiles)" >> "$GITHUB_OUTPUT"
+          fi
+          cat "$GITHUB_OUTPUT"
+
+      - name: Checkout
+        if: steps.profgate.outputs.in_scope == 'true'
+        uses: actions/checkout@v4
+
+      - name: Free disk space
+        if: steps.profgate.outputs.in_scope == 'true'
+        run: |
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc \
+            /opt/hostedtoolcache/CodeQL /usr/local/share/boost \
+            /opt/hostedtoolcache /usr/lib/jvm || true
+          sudo docker image prune --all --force >/dev/null 2>&1 || true
+          sudo apt-get clean
+          df -h /
+
+      - name: Install build dependencies
+        if: steps.profgate.outputs.in_scope == 'true'
+        run: |
+          sudo apt-get update -y
+          sudo apt-get install -y \
+            ack antlr3 asciidoc autoconf automake autopoint binutils bison build-essential \
+            bzip2 ccache clang cmake cpio curl device-tree-compiler ecj fastjar flex gawk \
+            gettext gcc-multilib g++-multilib git haveged help2man intltool libc6-dev-i386 \
+            libelf-dev libfuse-dev libglib2.0-dev libgmp3-dev libltdl-dev libmpfr-dev \
+            libncurses-dev libncursesw5-dev libpython3-dev libreadline-dev libssl-dev libtool \
+            libyaml-dev libz-dev lld llvm lrzsz mkisofs msmtp nano ninja-build p7zip \
+            p7zip-full patch pkgconf python3 python3-pip python3-ply python3-docutils \
+            python3-pyelftools python3-setuptools python3-venv qemu-utils re2c rsync scons \
+            squashfs-tools subversion swig texinfo uglifyjs upx-ucl unzip vim wget xmlto xxd \
+            zlib1g-dev zstd
+          # rtl9617c-wfo-firmware 与 rtl9617c-pe-offload 需要 MIPS32 目标的 clang/lld/llvm-objcopy
+          # 与 python3；两个包的 Makefile 均优先检测 clang-18/ld.lld-18/llvm-objcopy-18
+          sudo apt-get install -y clang lld llvm clang-18 lld-18 llvm-18 python3
+          clang --version
+          ld.lld --version
+          llvm-objcopy --version
+          clang-18 --version
+
+      - name: Install Rust toolchain (aarch64-unknown-linux-musl)
+        if: steps.profgate.outputs.in_scope == 'true'
+        run: |
+          curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs | sh -s -- -y --default-toolchain stable
+          source "$HOME/.cargo/env"
+          rustup target add aarch64-unknown-linux-musl
+          rustup target list --installed
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
+      - name: Cache ccache
+        if: steps.profgate.outputs.in_scope == 'true'
+        uses: actions/cache@v4
+        with:
+          path: ~/.ccache
+          key: ccache-rtl9617c-${{ matrix.profile }}-${{ github.sha }}
+          restore-keys: |
+            ccache-rtl9617c-${{ matrix.profile }}-
+            ccache-rtl9617c-
+
+      - name: Update and install feeds
+        if: steps.profgate.outputs.in_scope == 'true'
+        run: |
+          ./scripts/feeds update -a
+          ./scripts/feeds install -a
+
+      # rust 版本升级 (v23): 1.96.1 的 CI LLVM 产物已被官方删除 (404/delete-marker),
+      # 升到 1.98.1 (2026-09-03 发布, CI LLVM 产物实测存活 200)。仅改 PKG_VERSION/PKG_HASH,
+      # 其余构建参数 (download-ci-llvm=true 在线下载、x.py --ci false、RUSTflags) 保持上游原样;
+      # 包内补丁处理见下方 v24 段 (刷新 0001 / 删除 0002)。兼容性: FTTR 为 edition2021、无 rust-version 下限,
+      # 1.98.1 高于当前 1.96.1, 向上兼容。哈希取自官方 channel 清单 rust-src 的 xz_hash,
+      # 构建时由 upstream-hash 校验兜底 (见 sed 后 grep 复核)。
+      # v27 修正: PKG_HASH 必须对应 PKG_SOURCE 的整包文件
+      # rustc-1.98.1-src.tar.xz (244MB), 其官方 .sha256 为 be1816e7...;
+      # v23 误填了组件包 rust-src-1.98.1.tar.xz (5.7MB) 的 xz_hash 5c846ebc,
+      # 导致下载校验 Hash mismatch (run 49296908225 四台 FTTR 机型全失败于此)。
+      # 1.98.1 release 的 CI LLVM 产物本身仍存活, 探测门禁不变。
+      - name: Bump rust package to 1.98.1 (fix deleted CI LLVM artifact)
+        if: steps.profgate.outputs.in_scope == 'true'
+        run: |
+          MF=feeds/packages/lang/rust/Makefile
+          [ -f "$MF" ] || { echo "::error::rust Makefile not found at $MF"; exit 1; }
+          echo "rust version before: $(grep -E '^PKG_VERSION' "$MF")"
+          sed -i 's/^PKG_VERSION:=.*/PKG_VERSION:=1.98.1/' "$MF"
+          sed -i 's/^PKG_HASH:=.*/PKG_HASH:=be1816e7f6c40abb90245ad6e024bed2a7e88d7dda4561e4d5470207df616b9f/' "$MF"
+          echo "rust version after:  $(grep -E '^PKG_VERSION' "$MF")"
+          grep -E '^PKG_HASH' "$MF" | grep -q be1816e7f6c40abb90245ad6e024bed2a7e88d7dda4561e4d5470207df616b9f || { echo "::error::PKG_HASH update failed"; exit 1; }
+          # 同步 CI LLVM 公告: 若上游后续改默认, 此处仅打印现值供日志追溯
+          grep -n 'download-ci-llvm' "$MF" || true
+          # 0001 补丁刷新 (v24): 上游 1.96.1 的 0001 补丁上下文已漂移
+          # (tar 行去掉 xattr、xz2 后新增 tempfile、sysinfo 0.38.4→0.39.2), 对 1.98.1 的
+          # src/bootstrap/Cargo.toml 打不上 (Hunk FAILED)。此处整文件覆盖为实测可打的刷新版;
+          # 0002 (AtomicExpand) 仅 PowerPC e500v2, 对 aarch64 无用, 删除避免无谓风险。
+          PDIR=feeds/packages/lang/rust/patches
+          ls -l "$PDIR" || true
+          cat > "$PDIR/0001-Update-xz2-and-use-it-static.patch" <<'RUSTPATCH'
+          --- a/src/bootstrap/Cargo.toml
+          +++ b/src/bootstrap/Cargo.toml
+          @@ -54,9 +54,9 @@
+           termcolor = "1.4"
+           toml = "0.5"
+           walkdir = "2.4"
+          -xz2 = "0.1"
+          +xz2 = { version = "0.1", features = ["static"] }
+           tempfile = "3.15.0"
+           
+           # Dependencies needed by the build-metrics feature
+           sysinfo = { version = "0.39.2", default-features = false, optional = true, features = ["system"] }
+          RUSTPATCH
+          rm -f "$PDIR/0002-AtomicExpand-keep-the-release-fence-out-of-the-reserv.patch"
+          ls -l "$PDIR"
+          grep -n 'xz2' "$PDIR/0001-Update-xz2-and-use-it-static.patch" || true
+
+      # rust LLVM 门禁 (v21/v23): 上游拉成功才编, 拉失败当天暂停编译并留日志, 不做本地编译 (用户决定)。
+      # 仅 FTTR 机型需要 rust host; 探测对象是 rust 1.98.1 的 CI LLVM 预编译包。非 FTTR 机型跳过探测直接编。
+      - name: Rust LLVM upstream probe gate
+        if: steps.profgate.outputs.in_scope == 'true'
+        id: llvmgate
+        run: |
+          LP="https://ci-artifacts.rust-lang.org/rustc-builds/48a229ceaefd4985c50990b14116b6d856af0985/rust-dev-1.98.1-x86_64-unknown-linux-gnu.tar.xz"
+          echo "upstream probe URL: $LP"
+          mkdir -p paused-logs
+          { echo "=== upstream LLVM probe $(date -u +%FT%TZ) ==="; echo "profile=${{ matrix.profile }} run=${{ github.run_id }} attempt=${{ github.run_attempt }}"; echo "url=$LP"; curl -sS -I --max-time 30 "$LP" 2>&1 | tee paused-logs/probe-${{ matrix.display }}.log; } || true
+          CODE=$(curl -s -o /dev/null -w "%{http_code}" -I --max-time 30 "$LP" 2>/dev/null || echo 000)
+          echo "upstream LLVM probe HTTP: $CODE"
+          { echo "probe_http=$CODE"; echo "paused_at=$(date -u +%FT%TZ)"; echo "profile=${{ matrix.profile }}"; echo "run=${{ github.run_id }} attempt=${{ github.run_attempt }}"; } >> paused-logs/paused-${{ matrix.display }}.txt
+          cp -f paused-logs/paused-${{ matrix.display }}.txt paused-logs/paused-status.txt 2>/dev/null || true
+          if [ "$CODE" = "200" ]; then
+            echo "upstream LLVM reachable (200): proceed to build"
+            echo "llvm_status=ok" >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::upstream LLVM unreachable (HTTP $CODE); pausing today's build (no local LLVM compile); will retry when upstream recovers"
+            echo "llvm_status=paused" >> "$GITHUB_OUTPUT"
+          fi
+      - name: Generate per-device config
+        if: steps.profgate.outputs.in_scope == 'true' && steps.llvmgate.outputs.llvm_status != 'paused'
+        run: |
+          cat > .config <<EOF
+          CONFIG_TARGET_${BOARD}=y
+          CONFIG_TARGET_${BOARD}_${SUBTARGET}=y
+          CONFIG_TARGET_${BOARD}_${SUBTARGET}_DEVICE_${{ matrix.profile }}=y
+          CONFIG_TARGET_ROOTFS_INITRAMFS=y
+          CONFIG_TARGET_ROOTFS_PARTSIZE=128
+          CONFIG_CCACHE=y
+          # ==== LuCI / Web 管理 (每次编译强制启用, 不受上游默认配置影响) ====
+          CONFIG_PACKAGE_luci=y
+          CONFIG_PACKAGE_luci-ssl-openssl=y
+          CONFIG_PACKAGE_uhttpd=y
+          CONFIG_PACKAGE_uhttpd-mod-ubus=y
+          CONFIG_PACKAGE_uhttpd-mod-ucode=y
+          CONFIG_PACKAGE_libuhttpd-openssl=y
+          CONFIG_PACKAGE_rpcd-mod-luci=y
+          CONFIG_PACKAGE_rpcd-mod-rrdns=y
+          # ==== 语言: 简体中文 (语言包由 CONFIG_LUCI_LANG_zh_Hans 统一控制) ====
+          CONFIG_LUCI_LANG_zh_Hans=y
+          # ==== 主题: Argon (并设为默认) ====
+          CONFIG_PACKAGE_luci-theme-argon=y
+          # ==== 常用 LuCI 应用 ====
+          CONFIG_PACKAGE_luci-app-firewall=y
+          CONFIG_PACKAGE_luci-app-rtl9617c-pon=y
+          CONFIG_PACKAGE_luci-app-rtl9617c-pe=y
+          CONFIG_PACKAGE_luci-app-rtl9617c-iptv-v2=y
+          CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2=y
+          CONFIG_PACKAGE_luci-app-ddns=y
+          CONFIG_PACKAGE_luci-app-upnp=y
+          CONFIG_PACKAGE_luci-app-wol=y
+          CONFIG_PACKAGE_luci-app-nlbwmon=y
+          # SmartDNS 不再内置; 运行时依赖 libopenssl 已在基础系统, kmod 保留供后期安装
+          # IPTV v2 中文语言包 (上游 po/zh_Hans 存在但 defconfig 未选中需显式打开)
+          CONFIG_PACKAGE_luci-i18n-rtl9617c-iptv-v2-zh-cn=y
+          # NAS 已移除 (按用户要求)
+          # ==== 内核模块策略 (v18 起) ====
+          # 固件本体只留"主线软件本身需要"的 kmod (靠已选软件的依赖自动决定,
+          # 例如 luci/openvpn/nft 基础组件自带所需模块); 不再把"后期才可能装的软件"
+          # (passwall2 / openclash / IPsec / OpenVPN / WireGuard / Tailscale / VNT 等)
+          # 所需 kmod 一律 =y 塞入固件 —— 猜不准每个人的需求, 全塞还会冲突臃肿。
+          # 改为: 这些 kmod 每机型按需以 =m 编译成 .apk 包, 连同 packages.adb 索引
+          # 一起放进固件的 /www/kmods/ 本地仓库 (uhttpd 提供 http://127.0.0.1/kmods/),
+          # 首启脚本注册软件源后按需 `apk add` 安装 (见下方 REPO_KMODS 与打包步骤)。
+          # 注: 真正的主线组件依赖 (如核心 nft 模块) 仍由已选包自动带入 =y 进固件;
+          #     REPO_KMODS 中未被主线拉起的项以 =m 进 packages 目录, 再打包进本地仓库。
+          #     PT1500 两机型 (无 USB) 不把 USB 控制器类加入候选 (DTS 核实, 见下方条件块)。
+          # 存储/隧道/网络扩展/后期软件所需 kmod 的具体清单见下方 REPO_KMODS (以 =m 编译打包, 不再写 =y)
+          EOF
+          # FTTR 组件 (仅适配 Tianyi TYFZA1 与 Youhua PT1570-H10-CU)
+          # profile 来自矩阵, 而非步骤输出 (旧写法 steps.params 不存在, 导致分支从未执行)
+          PROFILE="${{ matrix.profile }}"
+          if [[ "$PROFILE" == "tianyi_tyfza1_2p5g" || "$PROFILE" == "tianyi_tyfza1_4ge" || "$PROFILE" == "tianyi_tyfza1_2p5g_asic" || "$PROFILE" == "tianyi_tyfza1_4ge_asic" || "$PROFILE" == "youhua_pt1570_h10_cu_2p5g" ]]; then
+            echo "CONFIG_PACKAGE_luci-app-fttr=y" >> .config
+            echo "CONFIG_PACKAGE_luci-i18n-fttr-zh-cn=y" >> .config
+            echo "CONFIG_PACKAGE_openwrt-fttr=y" >> .config
+            # 显式锁定本平台 choice (defconfig 下 TARGET_rtl9617c 的 default 若未生效会落到错误默认)
+            echo "CONFIG_FTTR_PLATFORM_TIANYI_TYFZA1=y" >> .config
+            echo "FTTR components enabled for $PROFILE"
+          fi
+          # ==== 本地 kmod 仓库候选集 (REPO_KMODS): 编译成 .apk 放进 /www/kmods/, 后期按需安装 ====
+          # 构成: v11-v17 期间为 passwall2/OpenClash/IPsec/OpenVPN/WireGuard/Tailscale/VNT 及
+          #       VIKINGYFY 对照补齐的全部 kmod 候选 (即原 =y 预装清单的并集)。固件本体不再 =y 它们,
+          #       改为以 =m 进入编译产物 packages 目录后打包进本地仓库; 主线软件依赖若拉起其中某项,
+          #       defconfig 会自动把该项提升为 =y 进固件 (仓库里仍留同名包, 不影响)。
+          REPO_KMODS="kmod-tun kmod-nft-tproxy kmod-nft-socket kmod-nft-redir kmod-nft-xfrm kmod-nft-queue kmod-nfnetlink kmod-nfnetlink-queue kmod-ipt-nfqueue kmod-sched-connmark kmod-sched-ctinfo kmod-sched kmod-wireguard kmod-gre kmod-gre6 kmod-vxlan kmod-geneve kmod-ip-vti kmod-l2tp kmod-nf-nathelper kmod-nf-nathelper-extra kmod-veth kmod-ipsec kmod-ipsec4 kmod-ipsec6 kmod-iptunnel4 kmod-iptunnel6 kmod-iptunnel kmod-ipt-ipsec kmod-ipt-hashlimit kmod-ipt-iprange kmod-ipt-conntrack-extra kmod-ipt-nat kmod-ipt-raw kmod-ata-core kmod-ata-ahci kmod-nvme kmod-fuse kmod-fs-btrfs kmod-fs-ksmbd kmod-tls kmod-cryptodev kmod-bonding kmod-dummy kmod-dsa kmod-inet-diag kmod-inet-mptcp-diag kmod-netlink-diag kmod-mtd-rw kmod-nf-nat6 kmod-nft-arp kmod-nft-bridge kmod-nft-connlimit kmod-nft-dup-inet kmod-nft-netdev kmod-ovpn-backports kmod-mppe"
+          # USB 类仅带 USB 口机型加入仓库候选 (DTS 核实: PT1500-H01/H10 无 &usb3 节点、不启用 USB 控制器; 其余 6 机型有 USB 口)
+          USB_KMODS="kmod-usb3 kmod-usb-core kmod-usb-dwc3 kmod-usb-ohci kmod-usb-uhci kmod-usb2 kmod-usb-storage kmod-usb-storage-extras kmod-usb-storage-uas kmod-usb-audio kmod-usb-net kmod-usb-net-asix kmod-usb-net-asix-ax88179 kmod-usb-net-cdc-eem kmod-usb-net-cdc-ether kmod-usb-net-cdc-mbim kmod-usb-net-cdc-ncm kmod-usb-net-cdc-subset kmod-usb-net-huawei-cdc-ncm kmod-usb-net-ipheth kmod-usb-net-rndis kmod-usb-net-rtl8150 kmod-usb-net-rtl8152 kmod-usb-net-sierrawireless"
+          case "${{ matrix.profile }}" in
+            youhua_pt1500_h01_2p5g|youhua_pt1500_h10_2p5g)
+              echo "USB-less profile $PROFILE: USB kmod 不进本地仓库候选集"
+              ;;
+            *)
+              REPO_KMODS="$REPO_KMODS $USB_KMODS"
+              echo "USB kmod 加入本地仓库候选集: $PROFILE"
+              ;;
+          esac
+          for m in $REPO_KMODS; do
+            grep -q "^CONFIG_PACKAGE_${m}=[ym]" .config || echo "CONFIG_PACKAGE_${m}=m" >> .config
+          done
+          echo "REPO_KMODS ($PROFILE): $REPO_KMODS" 
+          make defconfig
+          echo "===== 关键配置校验 (必须全部命中) ====="
+          for p in CONFIG_PACKAGE_luci CONFIG_PACKAGE_luci-ssl-openssl CONFIG_PACKAGE_uhttpd CONFIG_PACKAGE_uhttpd-mod-ubus CONFIG_PACKAGE_uhttpd-mod-ucode CONFIG_PACKAGE_rpcd-mod-luci CONFIG_PACKAGE_luci-theme-argon CONFIG_LUCI_LANG_zh_Hans CONFIG_PACKAGE_luci-app-firewall CONFIG_PACKAGE_luci-app-rtl9617c-pon CONFIG_PACKAGE_luci-app-rtl9617c-pe CONFIG_PACKAGE_luci-app-rtl9617c-iptv-v2 CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2 CONFIG_PACKAGE_luci-i18n-rtl9617c-iptv-v2-zh-cn; do
+            grep -q "^${p}=y" .config || { echo "::error::关键包 $p 未启用，请检查 LuCI feed 是否正确挂载"; exit 1; }
+          done
+          # FTTR 复核: 命中机型应启用 (choice 选 Tianyi 时 openwrt-fttr 才带 kmod-tyfza1-cane-fpga)
+          case "${{ matrix.profile }}" in
+            tianyi_tyfza1_*|youhua_pt1570_h10_cu_2p5g)
+              for p in CONFIG_PACKAGE_luci-app-fttr CONFIG_PACKAGE_openwrt-fttr CONFIG_FTTR_PLATFORM_TIANYI_TYFZA1 CONFIG_PACKAGE_kmod-tyfza1-cane-fpga CONFIG_PACKAGE_luci-i18n-fttr-zh-cn; do
+                if grep -q "^${p}=y" .config; then echo "  OK  FTTR $p"; else echo "::warning::FTTR ${p} 未进入 .config (检查 choice 默认值)"; fi
+              done
+              ;;
+          esac
+          # 本地仓库候选复核: 每项应为 =m (或被主线依赖提升为 =y); 缺失或 not set 只警告
+          for m in $REPO_KMODS; do
+            if grep -q "^CONFIG_PACKAGE_${m}=[ym]$" .config; then :; else echo "::warning::仓库候选 ${m} 未以 =m/=y 进入 .config ($PROFILE, 本树可能无此符号)"; fi
+          done
+          echo "  OK  本地仓库候选集已写入 .config (打包步骤将以 =m 产物生成 /www/kmods)"
+          # USB 适配复核
+          if [[ "${{ matrix.profile }}" == "youhua_pt1500_h01_2p5g" || "${{ matrix.profile }}" == "youhua_pt1500_h10_2p5g" ]]; then
+            grep -q "^CONFIG_PACKAGE_kmod-usb3=[ym]$" .config && echo "::warning::USB-less 机型不应有 kmod-usb3" || echo "  OK  USB-less 机型无 kmod-usb3"
+          else
+            for p in CONFIG_PACKAGE_kmod-usb3 CONFIG_PACKAGE_kmod-usb-storage CONFIG_PACKAGE_kmod-usb-net-rtl8152; do
+              grep -q "^${p}=[ym]$" .config && echo "  OK  USB $p" || echo "::warning::USB ${p} 未进候选集 (该机型 DTS 应有 &usb3)"
+            done
+          fi
+          echo "说明: 后期软件所需 kmod 不再以 =y 预装进固件, 改为 =m 编译打包进 /www/kmods 本地仓库 (见打包步骤), 主线依赖命中项会自动提升为 =y。"
+          echo "LuCI/uhttpd/中文已确认启用"
+          grep -E "^CONFIG_PACKAGE_(luci|uhttpd)=" .config | sort -u
+          grep -E "CONFIG_TARGET_.*_DEVICE_.*=y|CONFIG_TARGET_PROFILE" .config
+
+      - name: Prepare files/ overlay (profile.d + first-boot defaults + tempinfo)
+        if: steps.profgate.outputs.in_scope == 'true' && steps.llvmgate.outputs.llvm_status != 'paused'
+        run: |
+          mkdir -p files/etc/profile.d files/etc/uci-defaults files/sbin
+          # 工作目录即 workspace 时源与目标是同一文件，cp 会报错，故加 src!=dst 保护
+          for f in files/etc/profile.d/99-system-info.sh files/etc/uci-defaults/99-set-timezone-luci-zh.sh files/sbin/tempinfo files/etc/uci-defaults/99-kmod-localrepo.sh files/etc/uci-defaults/99-sysinfo-tweaks.sh files/etc/sysinfo; do
+            [ -e "${GITHUB_WORKSPACE}/$f" ] || continue
+            [ "${GITHUB_WORKSPACE}/$f" != "$PWD/$f" ] && cp -v "${GITHUB_WORKSPACE}/$f" "$f" || echo "skip (same file): $f"
+          done
+          chmod 755 files/etc/profile.d/99-system-info.sh files/etc/uci-defaults/99-set-timezone-luci-zh.sh files/sbin/tempinfo files/etc/uci-defaults/99-kmod-localrepo.sh files/etc/uci-defaults/99-sysinfo-tweaks.sh 2>/dev/null || true
+          ls -l files/etc/profile.d/ files/etc/uci-defaults/ files/sbin/
+          head -1 files/etc/profile.d/99-system-info.sh
+          cat files/etc/uci-defaults/99-set-timezone-luci-zh.sh
+          [ -f files/sbin/tempinfo ] && cat files/sbin/tempinfo || echo "tempinfo not found (CPU temp shows 'No temperature info')"
+
+      - name: Download sources
+        if: steps.profgate.outputs.in_scope == 'true' && steps.llvmgate.outputs.llvm_status != 'paused'
+        run: |
+          make download -j$(nproc) || make download -j1 V=s
+
+      - name: Compile candidate kmods and stage /www/kmods (before image)
+        if: steps.profgate.outputs.in_scope == 'true' && steps.llvmgate.outputs.llvm_status != 'paused'
+        run: |
+          # 时序关键: .apk 必须在镜像 rootfs 拼装前就位到 files/www/kmods/, 否则固件里没有本地仓库。
+          # 做法: 先触发一次全量 make 使 =m 候选包的 .apk 产物生成 (best-effort, 失败只警告),
+          # 再把 .config 中标记为 =m 的 kmod 对应 .apk 复制进 files/www/kmods 并生成 packages.adb 索引;
+          # 之后紧随其后的 Compile firmware 再次 make 时, /www/kmods 会随 files/ overlay 进入固件。
+          mkdir -p files/www/kmods
+          echo "== 预编译使候选 =m 包就位 (best-effort) =="
+          set -o pipefail
+          if make -j$(nproc) 2>&1 | tee prebuild.log | tail -8; then
+            echo "预编译成功"
+          elif grep -qE "failed to download llvm from ci|ERROR: failed to download llvm" prebuild.log; then
+            LOGF=prebuild.log
+            MF=feeds/packages/lang/rust/Makefile
+            echo "::warning::rust LLVM download failed during build; pausing today's build (no local LLVM compile); see paused-logs; will resume when upstream recovers"
+            mkdir -p paused-logs
+            { echo "=== build-time LLVM download failure $(date -u +%FT%TZ) ==="; echo "profile=${{ matrix.profile }} run=${{ github.run_id }} attempt=${{ github.run_attempt }}"; grep -nE "failed to download llvm|downloading https://ci-artifacts|curl: \(22\)" "$LOGF" 2>/dev/null || true; echo "--- tail of build log ---"; tail -30 "$LOGF" 2>/dev/null || true; } > "paused-logs/paused-${{ matrix.display }}.log" 2>&1 || true
+            { echo "paused_at=$(date -u +%FT%TZ)"; echo "reason=llvm_download_failed_during_build"; echo "profile=${{ matrix.profile }}"; echo "run=${{ github.run_id }} attempt=${{ github.run_attempt }}"; } > "paused-logs/paused-${{ matrix.display }}.txt" 2>/dev/null || true
+            cp -f "paused-logs/paused-${{ matrix.display }}.txt" paused-logs/paused-status.txt 2>/dev/null || true
+            exit 0
+          else
+            echo "::warning::预编译 make 未完全成功 (非 LLVM 下载错误), 将以已有产物继续打包"
+            cp -f prebuild.log build.log 2>/dev/null || true
+          fi
+          echo "== .config 中 =m 的 kmod 候选 =="
+          grep -E "^CONFIG_PACKAGE_kmod-.*=m$" .config | sed 's/^CONFIG_PACKAGE_//;s/=m$//' | sort > /tmp/candidates.txt
+          wc -l /tmp/candidates.txt; head -20 /tmp/candidates.txt
+          COPIED=0
+          while read -r m; do
+            [ -n "$m" ] || continue
+            f=$(find bin/packages -name "${m}-*.apk" 2>/dev/null | head -1); [ -n "$f" ] || f=$(find bin -name "${m}-*.apk" 2>/dev/null | head -1)
+            if [ -n "$f" ]; then cp -v "$f" files/www/kmods/; COPIED=$((COPIED+1)); else echo "::warning::候选 $m 无 .apk 产物, 跳过"; fi
+          done < /tmp/candidates.txt
+          echo "已复制 $COPIED 个 .apk 到 files/www/kmods"
+          ls files/www/kmods/ | head -30
+          echo "== bin/packages 下 .apk 产物抽样 (路径诊断) =="
+          find bin/packages -name "*.apk" 2>/dev/null | head -10 || true
+          find bin/packages -name "*.apk" 2>/dev/null | wc -l || true
+          # 硬校验 (v28): 本地仓库为空即整机型失败, 避免发出无仓库的空固件
+          if [ "$COPIED" -eq 0 ]; then echo "::error::本地 kmod 仓库为空 (COPIED=0); 检查上方 bin/packages 抽样与查找路径"; exit 1; fi
+          APK=$(command -v apk || find staging_dir bin -name apk -type f 2>/dev/null | head -1)
+          if [ -n "$APK" ]; then
+            echo "host apk: $APK"
+            case "$APK" in /*) ;; *) APK="$(pwd)/$APK";; esac
+            (cd files/www/kmods && "$APK" index --allow-untrusted -o packages.adb *.apk) && echo "packages.adb 生成 OK" || { echo "::error::apk index 生成失败"; exit 1; }
+          else
+            echo "::warning::host apk 未找到, packages.adb 未生成 (staging_dir/host/bin/apk)"
+          fi
+          du -sh files/www/kmods 2>/dev/null || true
+          ls -lh files/www/kmods/packages.adb 2>/dev/null || echo "packages.adb 不存在 (见上方警告; 紧随的 Compile firmware 仍会生成镜像)"
+
+      - name: Compile firmware
+        if: steps.profgate.outputs.in_scope == 'true' && steps.llvmgate.outputs.llvm_status != 'paused'
+        id: compile
+        env:
+          CCACHE_DIR: ~/.ccache
+          CCACHE_COMPILERCHECK: '%compiler%'
+          CCACHE_COMPRESSION: zstd
+          CCACHE_MAXSIZE: 2G
+        run: |
+          set -o pipefail
+          if make -j$(nproc) 2>&1 | tee build.log; then
+            echo "编译成功"
+          elif grep -qE "failed to download llvm from ci|ERROR: failed to download llvm" build.log; then
+            LOGF=build.log
+            MF=feeds/packages/lang/rust/Makefile
+            echo "::warning::rust LLVM download failed during build; pausing today's build (no local LLVM compile); see paused-logs; will resume when upstream recovers"
+            mkdir -p paused-logs
+            { echo "=== build-time LLVM download failure $(date -u +%FT%TZ) ==="; echo "profile=${{ matrix.profile }} run=${{ github.run_id }} attempt=${{ github.run_attempt }}"; grep -nE "failed to download llvm|downloading https://ci-artifacts|curl: \(22\)" "$LOGF" 2>/dev/null || true; echo "--- tail of build log ---"; tail -30 "$LOGF" 2>/dev/null || true; } > "paused-logs/paused-${{ matrix.display }}.log" 2>&1 || true
+            { echo "paused_at=$(date -u +%FT%TZ)"; echo "reason=llvm_download_failed_during_build"; echo "profile=${{ matrix.profile }}"; echo "run=${{ github.run_id }} attempt=${{ github.run_attempt }}"; } > "paused-logs/paused-${{ matrix.display }}.txt" 2>/dev/null || true
+            cp -f "paused-logs/paused-${{ matrix.display }}.txt" paused-logs/paused-status.txt 2>/dev/null || true
+            exit 0
+          else
+            make -j1 V=s 2>&1 | tee build.log
+          fi
+
+      - name: Upload build logs on failure
+        if: failure() && steps.profgate.outputs.in_scope == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: buildlogs-${{ matrix.display }}
+          path: |
+            build.log
+            logs/
+          retention-days: 7
+          if-no-files-found: warn
+
+      - name: Collect per-device artifacts
+        if: steps.profgate.outputs.in_scope == 'true' && steps.llvmgate.outputs.llvm_status != 'paused'
+        run: |
+          OUT=artifact
+          mkdir -p "$OUT"
+          TGT=bin/targets/${BOARD}/${SUBTARGET}
+          # 固件本体
+          cp -v ${TGT}/*sysupgrade.itb "$OUT/" 2>/dev/null || true
+          cp -v ${TGT}/*recovery.itb "$OUT/" 2>/dev/null || true
+          # 固件文件名插入日期编号（261209 式 YYMMDD）
+          STAMP=$(TZ='Asia/Shanghai' date +%Y%m%d%H%M)
+          for f in "$OUT"/*.itb; do
+            [ -e "$f" ] || continue
+            base=$(basename "$f")
+            mv "$f" "$OUT/immortalwrt-${STAMP}-${base#immortalwrt-}"
+          done
+          # 校验与元数据
+          cp -v ${TGT}/sha256sums "$OUT/" 2>/dev/null || true
+          cp -v ${TGT}/profiles.json "$OUT/" 2>/dev/null || true
+          cp -v .config "$OUT/config-${{ matrix.display }}.config" || true
+          # 本地 kmod 仓库清单 (便于Release复核: 固件/www/kmods 内容与索引大小)
+          ls -lh files/www/kmods/ > "$OUT/kmods-${{ matrix.display }}.list" 2>/dev/null || true
+          du -sh files/www/kmods >> "$OUT/kmods-${{ matrix.display }}.list" 2>/dev/null || true
+          ls -lh files/www/kmods/packages.adb >> "$OUT/kmods-${{ matrix.display }}.list" 2>/dev/null || echo "packages.adb MISSING" >> "$OUT/kmods-${{ matrix.display }}.list"
+          # 构建日志（失败时用于排查）
+          shopt -s globstar nullglob
+          for f in logs/**/*; do
+            [ -f "$f" ] && cp "$f" "$OUT/" 2>/dev/null || true
+          done
+          ls -lh "$OUT"
+
+      - name: Upload paused logs (LLVM gate)
+        if: success() && steps.profgate.outputs.in_scope == 'true' && steps.llvmgate.outputs.llvm_status == 'paused'
+        uses: actions/upload-artifact@v4
+        with:
+          name: paused-llvm-${{ matrix.display }}
+          path: paused-logs/
+          retention-days: 30
+          if-no-files-found: warn
+
+      - name: Upload artifact
+        if: steps.profgate.outputs.in_scope == 'true' && steps.llvmgate.outputs.llvm_status != 'paused'
+        uses: actions/upload-artifact@v4
+        with:
+          name: firmware-${{ matrix.display }}
+          path: artifact/
+          retention-days: 7
+          if-no-files-found: error
+
+  release:
+    name: Publish Release
+    needs: build
+    runs-on: ubuntu-24.04
+    # 部分成功即可发布 (v22): 能编的先发、编不了的跳过, 不被单个机型拖垮整体;
+    # 仅当没有任何固件产物时才不发版。手动 dispatch 且 upload_release=false 时不发布。
+    if: >-
+      always() &&
+      !cancelled() &&
+      needs.build.result != 'cancelled' &&
+      inputs.upload_release != 'false'
+    steps:
+      - name: Compute date stamp
+        id: stamp
+        run: echo "stamp=$(TZ='Asia/Shanghai' date +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
+
+      - name: Download all artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts/
+          merge-multiple: true
+
+      - name: Determine publish decision
+        id: publish
+        run: |
+          shopt -s nullglob
+          ITBS=(artifacts/*.itb)
+          echo "firmware .itb count: ${#ITBS[@]}"
+          if [ ${#ITBS[@]} -gt 0 ]; then
+            echo "has_firmware=true" >> "$GITHUB_OUTPUT"
+            {
+              echo "published_devices<<EOF"
+              for f in "${ITBS[@]}"; do echo "$(basename "$f")"; done | sort -u
+              echo "EOF"
+            } >> "$GITHUB_OUTPUT"
+          else
+            echo "::warning::No firmware artifacts (.itb) found; skipping Release publish (previous release kept)"
+            echo "has_firmware=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Regenerate checksums
+        if: steps.publish.outputs.has_firmware == 'true' || startsWith(github.ref, 'refs/tags/v')
+        run: |
+          cd artifacts
+          find . -maxdepth 1 -type f ! -name 'sha256sums' ! -name 'profiles.json' \
+            ! -name '*.config' ! -name '*.log' -exec sha256sum {} \; > sha256sums
+          ls -lh
+
+      # 发布成功后清理: 仅删除超过 2 天 (按北京时间日期计) 的旧 Release; 2 天内(含今天与昨天)的成功结果全部保留。
+      # 该步骤只在本次构建成功且新 Release 即将创建时执行 (见上方 if), 故清理发生在"新成功结果"产生之后。
+      - name: Clean up releases older than 2 days
+        if: steps.publish.outputs.has_firmware == 'true' || startsWith(github.ref, 'refs/tags/v')
+        run: |
+          TODAY=$(TZ='Asia/Shanghai' date +%Y%m%d)
+          TWO_DAYS_AGO=$(TZ='Asia/Shanghai' date -d '-2 days' +%Y%m%d)
+          gh release list --limit 100 --json tagName --jq '.[].tagName' | while read -r tag; do
+            case "$tag" in v*) continue;; esac
+            prefix="${tag:0:8}"
+            # 按日期数值比较: 早于两天前才删; 今天/昨天/前天(2天内)保留
+            if [ -n "$prefix" ] && [ "$prefix" -lt "$TWO_DAYS_AGO" ]; then
+              echo "Deleting stale release (>2 days): $tag"
+              gh release delete "$tag" --yes 2>/dev/null || true
+              git push --delete origin "$tag" 2>/dev/null || true
+            fi
+          done
+
+      - name: Create Release
+        if: steps.publish.outputs.has_firmware == 'true' || startsWith(github.ref, 'refs/tags/v')
+        uses: softprops/action-gh-release@v2
+        with:
+          # v* tag → tag 名即版本号；其余（master 推送/每日同步/手动 dispatch）
+          # → 日期版本号（261209 式 YYMMDD），同天构建覆盖更新同一 Release
+          tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('{0}', steps.stamp.outputs.stamp) }}
+          name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('Release {0}', steps.stamp.outputs.stamp) }}
+          body: |
+            ## 固件下载
+            版本号即构建日期（YYMMDD）。固件文件名格式：
+            `immortalwrt-<日期YYMMDD>-rtl9617c-generic-<设备>-<类型>.itb`
+
+            | 设备 | 文件名中的设备标识 |
+            |---|---|
+            | Youhua PT1500-H10 (2.5G) | youhua_pt1500_h10_2p5g |
+            | Youhua PT1500-H01 (2.5G) | youhua_pt1500_h01_2p5g |
+            | Youhua PT1570-H10-CU (2.5G) | youhua_pt1570_h10_cu_2p5g |
+            | Tianyi TYFZA1 (2.5G) | tianyi_tyfza1_2p5g |
+            | Tianyi TYFZA1 (4GE) | tianyi_tyfza1_4ge |
+            | Tianyi TYFZA1 (2.5G ASIC) | tianyi_tyfza1_2p5g_asic |
+            | Tianyi TYFZA1 (4GE ASIC) | tianyi_tyfza1_4ge_asic |
+            | Youhua PT1570-R10 (4GE) | youhua_pt1570_r10_4ge |
+
+            - `*sysupgrade.itb` — 升级固件
+            - `*recovery.itb` — 救砖/首次刷机固件（initramfs）
+            - `sha256sums` — 校验文件
+            - `config-*.config` — 对应设备的完整编译配置
+
+            ## 内置本地 kmod 仓库（/www/kmods/）用法
+            固件内置了一个只含内核模块的本地软件源：后期软件（Passwall2 / OpenClash / VPN / Tailscale / VNT 等）所需的 kmod 已预编译成 `.apk` 放进固件的 `/www/kmods/`（索引为同目录 `packages.adb`），主线软件自身需要的 kmod 仍由依赖关系自动留在固件里。首启脚本已自动注册软件源 `@local http://127.0.0.1/kmods`（由 uhttpd 提供），需要时直接安装即可，例如：
+
+            ```sh
+            apk add --allow-untrusted kmod-tun          # 按需把某个模块装进系统
+            apk add --allow-untrusted kmod-nft-tproxy   # 索引未签名, 需加 --allow-untrusted
+            ```
+
+            - 仓库内容（每机型一份，按该机型 DTS 条件筛选）：`kmods-<设备>.list` 见各机型的构建产物；包含 tun / nft 透明代理 / WireGuard / IPsec / 隧道 / NAT 辅助 / 存储 / USB（仅带 USB 口机型）等候选模块。
+            - 与固件版本严格绑定：仓库里的 `.apk` 与同版固件内核 vermagic 对应，**跨版本不可混装**；升级固件即整套替换仓库。
+            - 卸载/不用时：`apk del kmod-xxx` 即可；不安装任何模块时它们只占固件内一个目录，不影响系统运行。
+
+            > 能编的先发、编不了的跳过：未包含的机型为本次构建失败/被上游门禁暂停（见各机型 `paused-llvm-*` 日志产物），不影响已发布机型；上游恢复后下一次定时构建会自动补齐。
+          prerelease: false
+          files: |
+            artifacts/*.itb
+            artifacts/sha256sums
+            artifacts/*.config
+          fail_on_unmatched_files: false
