@@ -1,3 +1,11 @@
+## v30（2026-12-16）— 将 OpenAppFilter 内核模块收录进 /www/kmods 本地仓库 [skip ci]
+
+- **上游同步**：核对 `crysister/rtl9617c-immortalwrt` master 与本机 master（HEAD `c82f9fb8d`）：`ahead=76 / behind=0`，上游无新提交；手动触发 `Sync Upstream` 后 `Merge/Push/Trigger` 均跳过，未误触发编译。
+- **项目核查**：[destan19/OpenAppFilter](https://github.com/destan9/OpenAppFilter)（用户给出的 `destan9` 为跳转，规范仓库为 `destan19`）由 3 包组成：`kmod-oaf`（内核驱动）、`appfilter`（守护进程）、`luci-app-oaf`（Web 界面）。`oaf/Makefile` 中 `DEPENDS:=+kmod-nf-conntrack +kmod-nf-reject`，即安装该功能涉及的 kmod 为 **kmod-oaf、kmod-nf-conntrack、kmod-nf-reject**；源码使用 `nf_ct_get` / `nf_conn_acct_find` 与 `nf_register_net_hooks`，并带 `LINUX_VERSION_CODE >= 6.15` 分支，当前 6.18 内核在兼容范围内。`kmod-nf-conntrack` / `kmod-nf-reject` 在本树 `package/kernel/linux/modules/netfilter.mk` 中均有定义。
+- **改动**：`release.yml` 新增「Fetch OpenAppFilter source」步骤，拉取 OAF 源码并固定在已核验提交 `282ea051b10a4c0ffc67037d631793b655c50b9d`；由于 OAF 上游 `oaf/Makefile` 未定义 `Build/Prepare`，OpenWrt 默认不会把 `./src` 拷进 `PKG_BUILD_DIR`，故在 CI 中补一段显式复制，否则会编出空模块。`REPO_KMODS` 增加上述 3 项（随其他候选以 `=m` 编译并打包进 `/www/kmods/`），并增加 `kmod-oaf` 配置硬校验与 Release 使用说明。
+- **使用**：刷机后 `apk update && apk --allow-untrusted add kmod-oaf`（依赖自动安装）；驱动只负责 DPI 识别，Web 页面与守护进程仍需另行安装 OpenAppFilter 的 `appfilter` / `luci-app-oaf` 包，且需关闭软/硬件流量加速及与 conntrack mark 冲突的模块。
+- **编译安排**：本次仅推送配置改动（提交带 `[skip ci]`），**未触发编译**，等用户确认后再手动 dispatch `Build Firmware Release`。
+
 ## v29（2026-12-15 下午）— 撤销内存优化 + 修复 kmod 本地仓库编译与安装；新版 system_info.sh 同步 [skip ci]
 
 - **今天为什么没有固件**：今天并非没编译，而是 11:23（北京）手动触发的 run `49454561851` 8 个机型全部失败在步骤 14「Compile candidate kmods and stage /www/kmods」，Publish Release 判定零固件 → 跳过发版；且 fork 的 06:00 定时链当天未触发（v17 已注明 schedule 不可靠、需要同步成功后 dispatch 兜底）。
