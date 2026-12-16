@@ -22,4 +22,5 @@ fi
 
 uci commit system
 uci commit luci
+
 exit 0
