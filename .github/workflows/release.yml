@@ -431,6 +431,8 @@ jobs:
             if [ -n "$f" ]; then cp -v "$f" files/www/kmods/; COPIED=$((COPIED+1)); else echo "::warning::候选 $m 无 .apk 产物, 跳过"; fi
           done < /tmp/candidates.txt
           echo "已复制 $COPIED 个 .apk 到 files/www/kmods"
+          # v30: kmod-oaf 若编译失败不阻断其它机型, 但必须显式告警, 便于从 kmods-*.list 复核
+          ls files/www/kmods/kmod-oaf-*.apk >/dev/null 2>&1 || echo "::warning::kmod-oaf .apk 未产出 (检查 OAF 源码在本内核上的编译日志)"
           ls files/www/kmods/ | head -30
           echo "== bin/packages 下 .apk 产物抽样 (路径诊断) =="
           find bin/packages -name "*.apk" 2>/dev/null | head -10 || true
