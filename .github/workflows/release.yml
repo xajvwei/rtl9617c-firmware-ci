@@ -150,44 +150,6 @@ jobs:
           ./scripts/feeds update -a
           ./scripts/feeds install -a
 
-      # v30: 把 OpenAppFilter 的内核模块 (kmod-oaf) 纳入本地 kmod 仓库, 方便刷机后自行 apk add 安装。
-      # 上游 OAF 源码固定在已核验提交, 避免 master 漂移导致每日编译结果不可复现。
-      # 必须显式补 Build/Prepare: OAF 的 oaf/Makefile 没有定义它, OpenWrt 默认不会把 ./src
-      # 拷进 PKG_BUILD_DIR, 直接编译会得到空模块目录。
-      - name: Fetch OpenAppFilter source (kmod-oaf for local repo)
-        if: steps.profgate.outputs.in_scope == 'true'
-        id: oafsrc
-        run: |
-          set -e
-          OAF_DIR=package/OpenAppFilter
-          OAF_COMMIT=282ea051b10a4c0ffc67037d631793b655c50b9d
-          if [ -f "$OAF_DIR/oaf/Makefile" ]; then
-            echo "OpenAppFilter source already present: $OAF_DIR"
-          else
-            rm -rf "$OAF_DIR"
-            git clone https://github.com/destan19/OpenAppFilter.git "$OAF_DIR"
-          fi
-          git -C "$OAF_DIR" checkout --detach "$OAF_COMMIT"
-          echo "OpenAppFilter commit: $(git -C "$OAF_DIR" rev-parse HEAD)"
-          [ -f "$OAF_DIR/oaf/Makefile" ] || { echo "::error::OpenAppFilter oaf/Makefile not found"; exit 1; }
-          python3 - <<'PY'
-          p = 'package/OpenAppFilter/oaf/Makefile'
-          s = open(p).read()
-          if 'define Build/Prepare' not in s:
-              prep = '''# Copy local ./src into PKG_BUILD_DIR (upstream omits Build/Prepare).
-          define Build/Prepare
-          \t$(call Build/Prepare/Default)
-          \tmkdir -p $(PKG_BUILD_DIR)
-          \tcp -fpR ./src/* $(PKG_BUILD_DIR)/
-          endef
-
-          '''
-              s = s.replace('define Build/Compile', prep + 'define Build/Compile', 1)
-              open(p, 'w').write(s)
-          PY
-          grep -n -A5 'define Build/Prepare' "$OAF_DIR/oaf/Makefile"
-          echo "kmod-oaf package source ready"
-
       # rust 版本升级 (v23): 1.96.1 的 CI LLVM 产物已被官方删除 (404/delete-marker),
       # 升到 1.98.1 (2026-09-03 发布, CI LLVM 产物实测存活 200)。仅改 PKG_VERSION/PKG_HASH,
       # 其余构建参数 (download-ci-llvm=true 在线下载、x.py --ci false、RUSTflags) 保持上游原样;
@@ -322,11 +284,7 @@ jobs:
           #       VIKINGYFY 对照补齐的全部 kmod 候选 (即原 =y 预装清单的并集)。固件本体不再 =y 它们,
           #       改为以 =m 进入编译产物 packages 目录后打包进本地仓库; 主线软件依赖若拉起其中某项,
           #       defconfig 会自动把该项提升为 =y 进固件 (仓库里仍留同名包, 不影响)。
-          # v30: OpenAppFilter 应用过滤: kmod-oaf 本体 + 其 Makefile 声明的依赖
-          # (DEPENDS:=+kmod-nf-conntrack +kmod-nf-reject)。源码由上方 Fetch OpenAppFilter 步骤
-          # 拉取, 以 =m 编译后连同依赖一起进入 /www/kmods/, 刷机后可 apk add 自行安装。
-          OAF_KMODS="kmod-oaf kmod-nf-conntrack kmod-nf-reject"
-          REPO_KMODS="kmod-tun kmod-nft-tproxy kmod-nft-socket kmod-nft-redir kmod-nft-xfrm kmod-nft-queue kmod-nfnetlink kmod-nfnetlink-queue kmod-ipt-nfqueue kmod-sched-connmark kmod-sched-ctinfo kmod-sched kmod-wireguard kmod-gre kmod-gre6 kmod-vxlan kmod-geneve kmod-ip-vti kmod-l2tp kmod-nf-nathelper kmod-nf-nathelper-extra kmod-veth kmod-ipsec kmod-ipsec4 kmod-ipsec6 kmod-iptunnel4 kmod-iptunnel6 kmod-iptunnel kmod-ipt-ipsec kmod-ipt-hashlimit kmod-ipt-iprange kmod-ipt-conntrack-extra kmod-ipt-nat kmod-ipt-raw kmod-ata-core kmod-ata-ahci kmod-nvme kmod-fuse kmod-fs-btrfs kmod-fs-ksmbd kmod-tls kmod-cryptodev kmod-bonding kmod-dummy kmod-dsa kmod-inet-diag kmod-inet-mptcp-diag kmod-netlink-diag kmod-mtd-rw kmod-nf-nat6 kmod-nft-arp kmod-nft-bridge kmod-nft-connlimit kmod-nft-dup-inet kmod-nft-netdev kmod-ovpn-backports kmod-mppe $OAF_KMODS"
+          REPO_KMODS="kmod-tun kmod-nft-tproxy kmod-nft-socket kmod-nft-redir kmod-nft-xfrm kmod-nft-queue kmod-nfnetlink kmod-nfnetlink-queue kmod-ipt-nfqueue kmod-sched-connmark kmod-sched-ctinfo kmod-sched kmod-wireguard kmod-gre kmod-gre6 kmod-vxlan kmod-geneve kmod-ip-vti kmod-l2tp kmod-nf-nathelper kmod-nf-nathelper-extra kmod-veth kmod-ipsec kmod-ipsec4 kmod-ipsec6 kmod-iptunnel4 kmod-iptunnel6 kmod-iptunnel kmod-ipt-ipsec kmod-ipt-hashlimit kmod-ipt-iprange kmod-ipt-conntrack-extra kmod-ipt-nat kmod-ipt-raw kmod-ata-core kmod-ata-ahci kmod-nvme kmod-fuse kmod-fs-btrfs kmod-fs-ksmbd kmod-tls kmod-cryptodev kmod-bonding kmod-dummy kmod-dsa kmod-inet-diag kmod-inet-mptcp-diag kmod-netlink-diag kmod-mtd-rw kmod-nf-nat6 kmod-nft-arp kmod-nft-bridge kmod-nft-connlimit kmod-nft-dup-inet kmod-nft-netdev kmod-ovpn-backports kmod-mppe"
           # USB 类仅带 USB 口机型加入仓库候选 (DTS 核实: PT1500-H01/H10 无 &usb3 节点、不启用 USB 控制器; 其余 6 机型有 USB 口)
           USB_KMODS="kmod-usb3 kmod-usb-core kmod-usb-dwc3 kmod-usb-ohci kmod-usb-uhci kmod-usb2 kmod-usb-storage kmod-usb-storage-extras kmod-usb-storage-uas kmod-usb-audio kmod-usb-net kmod-usb-net-asix kmod-usb-net-asix-ax88179 kmod-usb-net-cdc-eem kmod-usb-net-cdc-ether kmod-usb-net-cdc-mbim kmod-usb-net-cdc-ncm kmod-usb-net-cdc-subset kmod-usb-net-huawei-cdc-ncm kmod-usb-net-ipheth kmod-usb-net-rndis kmod-usb-net-rtl8150 kmod-usb-net-rtl8152 kmod-usb-net-sierrawireless"
           case "${{ matrix.profile }}" in
@@ -360,9 +318,6 @@ jobs:
             if grep -q "^CONFIG_PACKAGE_${m}=[ym]$" .config; then :; else echo "::warning::仓库候选 ${m} 未以 =m/=y 进入 .config ($PROFILE, 本树可能无此符号)"; fi
           done
           echo "  OK  本地仓库候选集已写入 .config (打包步骤将以 =m 产物生成 /www/kmods)"
-          # v30: kmod-oaf 必须进入 .config, 否则本地仓库不会有应用过滤驱动
-          grep -q '^CONFIG_PACKAGE_kmod-oaf=[ym]$' .config || { echo "::error::kmod-oaf 未进入 .config (检查 OpenAppFilter 源码是否成功拉取)"; exit 1; }
-          echo "  OK  OpenAppFilter kmod: $(grep -E '^CONFIG_PACKAGE_(kmod-oaf|kmod-nf-conntrack|kmod-nf-reject)=' .config | tr '\n' ' ')"
           # USB 适配复核
           if [[ "${{ matrix.profile }}" == "youhua_pt1500_h01_2p5g" || "${{ matrix.profile }}" == "youhua_pt1500_h10_2p5g" ]]; then
             grep -q "^CONFIG_PACKAGE_kmod-usb3=[ym]$" .config && echo "::warning::USB-less 机型不应有 kmod-usb3" || echo "  OK  USB-less 机型无 kmod-usb3"
@@ -431,8 +386,6 @@ jobs:
             if [ -n "$f" ]; then cp -v "$f" files/www/kmods/; COPIED=$((COPIED+1)); else echo "::warning::候选 $m 无 .apk 产物, 跳过"; fi
           done < /tmp/candidates.txt
           echo "已复制 $COPIED 个 .apk 到 files/www/kmods"
-          # v30: kmod-oaf 若编译失败不阻断其它机型, 但必须显式告警, 便于从 kmods-*.list 复核
-          ls files/www/kmods/kmod-oaf-*.apk >/dev/null 2>&1 || echo "::warning::kmod-oaf .apk 未产出 (检查 OAF 源码在本内核上的编译日志)"
           ls files/www/kmods/ | head -30
           echo "== bin/packages 下 .apk 产物抽样 (路径诊断) =="
           find bin/packages -name "*.apk" 2>/dev/null | head -10 || true
@@ -639,11 +592,9 @@ jobs:
             apk --allow-untrusted add kmod-nft-tproxy   # 索引未签名, --allow-untrusted 为全局选项, 放在 add 前
             ```
 
-            应用过滤（OpenAppFilter）驱动也已收录：`apk --allow-untrusted add kmod-oaf`（依赖 `kmod-nf-conntrack`、`kmod-nf-reject` 会自动安装）；驱动本身不含界面/服务，Lua 页面与 `appfilter` 守护进程仍需从 OpenAppFilter 发布页按其架构下载安装。安装前请关闭软/硬件流量加速（OFFLOAD/FLOWOFFLOAD）及与 conntrack mark 冲突的模块。
-
             也可直接装本地文件：`apk --allow-untrusted add /www/kmods/kmod-wireguard-*.apk`。
 
-            - 仓库内容（每机型一份，按该机型 DTS 条件筛选）：`kmods-<设备>.list` 见各机型的构建产物；包含 tun / nft 透明代理 / WireGuard / IPsec / 隧道 / NAT 辅助 / 存储 / USB（仅带 USB 口机型）、应用过滤 `kmod-oaf` 等候选模块。
+            - 仓库内容（每机型一份，按该机型 DTS 条件筛选）：`kmods-<设备>.list` 见各机型的构建产物；包含 tun / nft 透明代理 / WireGuard / IPsec / 隧道 / NAT 辅助 / 存储 / USB（仅带 USB 口机型）等候选模块。
             - 与固件版本严格绑定：仓库里的 `.apk` 与同版固件内核 vermagic 对应，**跨版本不可混装**；升级固件即整套替换仓库。
             - 卸载/不用时：`apk del kmod-xxx` 即可；不安装任何模块时它们只占固件内一个目录，不影响系统运行。
 
