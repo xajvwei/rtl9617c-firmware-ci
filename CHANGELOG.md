@@ -1,3 +1,11 @@
+## v31（2026-12-16）— 回退 OpenAppFilter，改为收录 strongMan/strongSwan 所需 kmod [skip ci]
+
+- **回退**：按用户要求撤销 v30/v30.1 的 OpenAppFilter 收录（新增源码拉取步骤、`kmod-oaf` 等 3 个候选、相关提示与告警），`release.yml` / `CHANGELOG.md` 恢复到 v29 状态；回退提交 `796685d`，未触发编译。
+- **strongMan 核查**：用户所说的 strongMan 对应 [strongswan/strongMan](https://github.com/strongswan/strongMan)，即 strongSwan 的 IPsec 图形管理界面（Python/Django + vici 插件）。OpenWrt 官方 `net/strongswan` 包 `DEPENDS:=+libpthread +ip +kmod-ipsec +kmod-ipsec4 +IPV6:kmod-ipsec6`；`strongswan-full` 默认启用 `chapoly` 插件，依赖 `kmod-crypto-chacha20poly1305`；route-based IPsec（xfrm0 接口）需 `kmod-xfrm-interface`。
+- **本树核对**：`kmod-ipsec/ipsec4/ipsec6`、`kmod-ipt-ipsec`、`kmod-nft-xfrm`、`kmod-iptunnel4/6`、`kmod-ipt-conntrack-extra`、`kmod-tun` 已在原 REPO_KMODS 中；`kmod-xfrm-interface`（`CONFIG_XFRM_INTERFACE`，依赖 IPv6 与 ipsec4/6）与 `kmod-crypto-chacha20poly1305`（crypto.mk 注释即 "used by strongSwan IPsec VPN"）本树存在，内核通用配置已有 `CONFIG_XFRM=y`，无需额外改内核源码，只需把它们以 `=m` 编进 /www/kmods。
+- **改动**：`REPO_KMODS` 新增 `kmod-xfrm-interface kmod-crypto-chacha20poly1305`；新增 5 项 IPsec kmod 的 `.config` 复核（缺失仅告警）；Release 说明补充 strongMan/strongSwan 用法，并注明 strongMan 界面与 strongSwan 用户态包不在本地 kmod 仓库内。
+- **范围**：仅内核模块；strongMan 本体（Python/Django）不是 OpenWrt 标准包，需单独部署。
+
 ## v29（2026-12-15 下午）— 撤销内存优化 + 修复 kmod 本地仓库编译与安装；新版 system_info.sh 同步 [skip ci]
 
 - **今天为什么没有固件**：今天并非没编译，而是 11:23（北京）手动触发的 run `49454561851` 8 个机型全部失败在步骤 14「Compile candidate kmods and stage /www/kmods」，Publish Release 判定零固件 → 跳过发版；且 fork 的 06:00 定时链当天未触发（v17 已注明 schedule 不可靠、需要同步成功后 dispatch 兜底）。
