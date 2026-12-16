@@ -284,15 +284,9 @@ jobs:
           #       VIKINGYFY 对照补齐的全部 kmod 候选 (即原 =y 预装清单的并集)。固件本体不再 =y 它们,
           #       改为以 =m 进入编译产物 packages 目录后打包进本地仓库; 主线软件依赖若拉起其中某项,
           #       defconfig 会自动把该项提升为 =y 进固件 (仓库里仍留同名包, 不影响)。
-          # v31: strongMan (strongSwan IPsec 管理界面) 所需内核模块。
-          # 官方 strongswan 包依赖 kmod-ipsec / kmod-ipsec4 / kmod-ipsec6 (清单中已有);
-          # route-based IPsec (xfrm0 接口) 另需 kmod-xfrm-interface;
-          # strongswan-full 默认启用的 chapoly 插件需 kmod-crypto-chacha20poly1305。
-          # 这些包全部由本树内核源码以 =m 编译, 依赖的 crypto kmod 会自动选中并一并打包。
-          STRONGSWAN_KMODS="kmod-xfrm-interface kmod-crypto-chacha20poly1305"
-          REPO_KMODS="kmod-tun kmod-nft-tproxy kmod-nft-socket kmod-nft-redir kmod-nft-xfrm kmod-nft-queue kmod-nfnetlink kmod-nfnetlink-queue kmod-ipt-nfqueue kmod-sched-connmark kmod-sched-ctinfo kmod-sched kmod-wireguard kmod-gre kmod-gre6 kmod-vxlan kmod-geneve kmod-ip-vti kmod-l2tp kmod-nf-nathelper kmod-nf-nathelper-extra kmod-veth kmod-ipsec kmod-ipsec4 kmod-ipsec6 kmod-iptunnel4 kmod-iptunnel6 kmod-iptunnel kmod-ipt-ipsec kmod-ipt-hashlimit kmod-ipt-iprange kmod-ipt-conntrack-extra kmod-ipt-nat kmod-ipt-raw kmod-ata-core kmod-ata-ahci kmod-nvme kmod-fuse kmod-fs-btrfs kmod-fs-ksmbd kmod-tls kmod-cryptodev kmod-bonding kmod-dummy kmod-dsa kmod-inet-diag kmod-inet-mptcp-diag kmod-netlink-diag kmod-mtd-rw kmod-nf-nat6 kmod-nft-arp kmod-nft-bridge kmod-nft-connlimit kmod-nft-dup-inet kmod-nft-netdev kmod-ovpn-backports kmod-mppe $STRONGSWAN_KMODS"
+          REPO_KMODS="kmod-tun kmod-nft-tproxy kmod-nft-socket kmod-nft-redir kmod-nft-xfrm kmod-nft-queue kmod-nfnetlink kmod-nfnetlink-queue kmod-ipt-nfqueue kmod-sched-connmark kmod-sched-ctinfo kmod-sched kmod-wireguard kmod-gre kmod-gre6 kmod-vxlan kmod-geneve kmod-ip-vti kmod-l2tp kmod-nf-nathelper kmod-nf-nathelper-extra kmod-veth kmod-ipsec kmod-ipsec4 kmod-ipsec6 kmod-iptunnel4 kmod-iptunnel6 kmod-iptunnel kmod-ipt-ipsec kmod-ipt-hashlimit kmod-ipt-iprange kmod-ipt-conntrack-extra kmod-ipt-nat kmod-ipt-raw kmod-ata-core kmod-ata-ahci kmod-nvme kmod-fuse kmod-fs-btrfs kmod-fs-ksmbd kmod-tls kmod-cryptodev kmod-bonding kmod-dummy kmod-dsa kmod-inet-diag kmod-inet-mptcp-diag kmod-netlink-diag kmod-mtd-rw kmod-nf-nat6 kmod-nft-arp kmod-nft-bridge kmod-nft-connlimit kmod-nft-dup-inet kmod-nft-netdev kmod-ovpn-backports kmod-mppe"
           # USB 类仅带 USB 口机型加入仓库候选 (DTS 核实: PT1500-H01/H10 无 &usb3 节点、不启用 USB 控制器; 其余 6 机型有 USB 口)
-          USB_KMODS="kmod-usb3 kmod-usb-core kmod-usb-dwc3 kmod-usb-ohci kmod-usb-uhci kmod-usb2 kmod-usb-storage kmod-usb-storage-extras kmod-usb-storage-uas kmod-usb-audio kmod-usb-net kmod-usb-net-asix kmod-usb-net-asix-ax88179 kmod-usb-net-cdc-eem kmod-usb-net-cdc-ether kmod-usb-net-cdc-mbim kmod-usb-net-cdc-ncm kmod-usb-net-cdc-subset kmod-usb-net-huawei-cdc-ncm kmod-usb-net-ipheth kmod-usb-net-rndis kmod-usb-net-rtl8150 kmod-usb-net-rtl8152 kmod-usb-net-sierrawireless"
+          USB_KMODS="kmod-usb3 kmod-usb-core kmod-usb-dwc3 kmod-usb-ohci kmod-usb-uhci kmod-usb2 kmod-usb-storage kmod-usb-storage-extras kmod-usb-storage-uas kmod-usb-audio kmod-usb-net kmod-usb-net-asix kmod-usb-net-asix-ax88179 kmod-usb-net-cdc-eem kmod-usb-net-cdc-ether kmod-usb-net-cdc-mbim kmod-usb-net-cdc-ncm kmod-usb-net-cdc-subset kmod-usb-net-huawei-cdc-ncm kmod-usb-net-ipheth kmod-usb-net-rndis kmod-usb-net-rtl8150 kmod-usb-net-rtl8152 kmod-usb-net-sierrawireless usbutils udev"
           case "${{ matrix.profile }}" in
             youhua_pt1500_h01_2p5g|youhua_pt1500_h10_2p5g)
               echo "USB-less profile $PROFILE: USB kmod 不进本地仓库候选集"
@@ -324,10 +318,6 @@ jobs:
             if grep -q "^CONFIG_PACKAGE_${m}=[ym]$" .config; then :; else echo "::warning::仓库候选 ${m} 未以 =m/=y 进入 .config ($PROFILE, 本树可能无此符号)"; fi
           done
           echo "  OK  本地仓库候选集已写入 .config (打包步骤将以 =m 产物生成 /www/kmods)"
-          # v31: strongSwan/strongMan 关键 IPsec kmod 复核 (缺失仅告警, 避免阻断其它机型)
-          for p in kmod-ipsec kmod-ipsec4 kmod-ipsec6 kmod-xfrm-interface kmod-crypto-chacha20poly1305; do
-            grep -q "^CONFIG_PACKAGE_${p}=[ym]$" .config || echo "::warning::strongMan 依赖的 ${p} 未进入 .config (检查本树符号/IPV6 是否开启)"
-          done
           # USB 适配复核
           if [[ "${{ matrix.profile }}" == "youhua_pt1500_h01_2p5g" || "${{ matrix.profile }}" == "youhua_pt1500_h10_2p5g" ]]; then
             grep -q "^CONFIG_PACKAGE_kmod-usb3=[ym]$" .config && echo "::warning::USB-less 机型不应有 kmod-usb3" || echo "  OK  USB-less 机型无 kmod-usb3"
@@ -406,7 +396,7 @@ jobs:
           if [ -n "$APK" ]; then
             echo "host apk: $APK"
             case "$APK" in /*) ;; *) APK="$(pwd)/$APK";; esac
-            (cd files/www/kmods && "$APK" --allow-untrusted mkndx --output packages.adb *.apk) && echo "packages.adb 生成 OK" || { echo "::error::apk mkndx 生成 packages.adb 失败 (apk-tools 3 用 mkndx, 非 index; 检查上方 host apk 与 .apk 产物)"; exit 1; }
+            (cd files/www/kmods && "$APK" index --allow-untrusted -o packages.adb *.apk) && echo "packages.adb 生成 OK" || { echo "::error::apk index 生成失败"; exit 1; }
           else
             echo "::warning::host apk 未找到, packages.adb 未生成 (staging_dir/host/bin/apk)"
           fi
@@ -594,19 +584,14 @@ jobs:
             - `config-*.config` — 对应设备的完整编译配置
 
             ## 内置本地 kmod 仓库（/www/kmods/）用法
-            固件内置了一个只含内核模块的本地软件源：后期软件（Passwall2 / OpenClash / VPN / Tailscale / VNT 等）所需的 kmod 已预编译成 `.apk` 放进固件的 `/www/kmods/`（索引为同目录 `packages.adb`），主线软件自身需要的 kmod 仍由依赖关系自动留在固件里。首启脚本已把本地源写入 `/etc/apk/repositories.d/local-kmods.list`（无 tag 的 `ndx` 行，直接指向 `http://127.0.0.1/kmods/packages.adb`，由 uhttpd 提供），按需安装即可：
+            固件内置了一个只含内核模块的本地软件源：后期软件（Passwall2 / OpenClash / VPN / Tailscale / VNT 等）所需的 kmod 已预编译成 `.apk` 放进固件的 `/www/kmods/`（索引为同目录 `packages.adb`），主线软件自身需要的 kmod 仍由依赖关系自动留在固件里。首启脚本已自动注册软件源 `@local http://127.0.0.1/kmods`（由 uhttpd 提供），需要时直接安装即可，例如：
 
             ```sh
-            apk update
-            apk --allow-untrusted add kmod-tun          # 按需把某个模块装进系统
-            apk --allow-untrusted add kmod-nft-tproxy   # 索引未签名, --allow-untrusted 为全局选项, 放在 add 前
+            apk add --allow-untrusted kmod-tun          # 按需把某个模块装进系统
+            apk add --allow-untrusted kmod-nft-tproxy   # 索引未签名, 需加 --allow-untrusted
             ```
 
-            安装 strongSwan / strongMan（IPsec 管理界面）所需的内核模块也已收录：`kmod-ipsec`、`kmod-ipsec4`、`kmod-ipsec6`、`kmod-xfrm-interface`、`kmod-crypto-chacha20poly1305`（以及 nft xfrm、IP 隧道等已有候选），按需 `apk --allow-untrusted add` 即可；strongMan 自身的 Python/Django 界面与 strongSwan 用户态包不在本仓库内，需从软件源另行安装。
-
-            也可直接装本地文件：`apk --allow-untrusted add /www/kmods/kmod-wireguard-*.apk`。
-
-            - 仓库内容（每机型一份，按该机型 DTS 条件筛选）：`kmods-<设备>.list` 见各机型的构建产物；包含 tun / nft 透明代理 / WireGuard / IPsec（含 xfrm interface、ChaCha20-Poly1305）/ 隧道 / NAT 辅助 / 存储 / USB（仅带 USB 口机型）等候选模块。
+            - 仓库内容（每机型一份，按该机型 DTS 条件筛选）：`kmods-<设备>.list` 见各机型的构建产物；包含 tun / nft 透明代理 / WireGuard / IPsec / 隧道 / NAT 辅助 / 存储 / USB（仅带 USB 口机型）等候选模块。
             - 与固件版本严格绑定：仓库里的 `.apk` 与同版固件内核 vermagic 对应，**跨版本不可混装**；升级固件即整套替换仓库。
             - 卸载/不用时：`apk del kmod-xxx` 即可；不安装任何模块时它们只占固件内一个目录，不影响系统运行。
 
