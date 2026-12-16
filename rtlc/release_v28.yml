@@ -351,68 +351,8 @@ jobs:
         run: |
           make download -j$(nproc) || make download -j1 V=s
 
-      - name: Compile candidate kmods and stage /www/kmods (before image)
-        if: steps.profgate.outputs.in_scope == 'true' && steps.llvmgate.outputs.llvm_status != 'paused'
-        run: |
-          # 时序关键: .apk 必须在镜像 rootfs 拼装前就位到 files/www/kmods/, 否则固件里没有本地仓库。
-          # 做法: 先触发一次全量 make 使 =m 候选包的 .apk 产物生成 (best-effort, 失败只警告),
-          # 再把 .config 中标记为 =m 的 kmod 对应 .apk 复制进 files/www/kmods 并生成 packages.adb 索引;
-          # 之后紧随其后的 Compile firmware 再次 make 时, /www/kmods 会随 files/ overlay 进入固件。
-          mkdir -p files/www/kmods
-          echo "== 预编译使候选 =m 包就位 (best-effort) =="
-          set -o pipefail
-          if make -j$(nproc) 2>&1 | tee prebuild.log | tail -8; then
-            echo "预编译成功"
-          elif grep -qE "failed to download llvm from ci|ERROR: failed to download llvm" prebuild.log; then
-            LOGF=prebuild.log
-            MF=feeds/packages/lang/rust/Makefile
-            echo "::warning::rust LLVM download failed during build; pausing today's build (no local LLVM compile); see paused-logs; will resume when upstream recovers"
-            mkdir -p paused-logs
-            { echo "=== build-time LLVM download failure $(date -u +%FT%TZ) ==="; echo "profile=${{ matrix.profile }} run=${{ github.run_id }} attempt=${{ github.run_attempt }}"; grep -nE "failed to download llvm|downloading https://ci-artifacts|curl: \(22\)" "$LOGF" 2>/dev/null || true; echo "--- tail of build log ---"; tail -30 "$LOGF" 2>/dev/null || true; } > "paused-logs/paused-${{ matrix.display }}.log" 2>&1 || true
-            { echo "paused_at=$(date -u +%FT%TZ)"; echo "reason=llvm_download_failed_during_build"; echo "profile=${{ matrix.profile }}"; echo "run=${{ github.run_id }} attempt=${{ github.run_attempt }}"; } > "paused-logs/paused-${{ matrix.display }}.txt" 2>/dev/null || true
-            cp -f "paused-logs/paused-${{ matrix.display }}.txt" paused-logs/paused-status.txt 2>/dev/null || true
-            exit 0
-          else
-            echo "::warning::预编译 make 未完全成功 (非 LLVM 下载错误), 将以已有产物继续打包"
-            cp -f prebuild.log build.log 2>/dev/null || true
-          fi
-          echo "== .config 中 =m 的 kmod 候选 =="
-          grep -E "^CONFIG_PACKAGE_kmod-.*=m$" .config | sed 's/^CONFIG_PACKAGE_//;s/=m$//' | sort > /tmp/candidates.txt
-          wc -l /tmp/candidates.txt; head -20 /tmp/candidates.txt
-          COPIED=0
-          while read -r m; do
-            [ -n "$m" ] || continue
-            f=$(find bin/packages -name "${m}-*.apk" 2>/dev/null | head -1); [ -n "$f" ] || f=$(find bin -name "${m}-*.apk" 2>/dev/null | head -1)
-            if [ -n "$f" ]; then cp -v "$f" files/www/kmods/; COPIED=$((COPIED+1)); else echo "::warning::候选 $m 无 .apk 产物, 跳过"; fi
-          done < /tmp/candidates.txt
-          echo "已复制 $COPIED 个 .apk 到 files/www/kmods"
-          ls files/www/kmods/ | head -30
-          echo "== bin/packages 下 .apk 产物抽样 (路径诊断) =="
-          find bin/packages -name "*.apk" 2>/dev/null | head -10 || true
-          find bin/packages -name "*.apk" 2>/dev/null | wc -l || true
-          # 硬校验 (v28): 本地仓库为空即整机型失败, 避免发出无仓库的空固件
-          if [ "$COPIED" -eq 0 ]; then echo "::error::本地 kmod 仓库为空 (COPIED=0); 检查上方 bin/packages 抽样与查找路径"; exit 1; fi
-          # 修正 (v28): 优先使用 OpenWrt 构建环境中的 staging_dir/host/bin/apk，
-          # 避免 command -v apk 误拿 Android SDK 的 apk 构建工具（不支持 index 子命令）。
-          APK=""
-          if [ -f "staging_dir/host/bin/apk" ]; then
-              APK="staging_dir/host/bin/apk"
-          elif [ -f "bin/apk" ]; then
-              APK="bin/apk"
-          else
-              APK=$(command -v apk 2>/dev/null || true)
-          fi
-          if [ -n "$APK" ]; then
-              echo "host apk: $APK"
-              case "$APK" in /*) ;; *) APK="$(pwd)/$APK";; esac
-              (cd files/www/kmods && "$APK" index --allow-untrusted -o packages.adb *.apk) && echo "packages.adb 生成 OK" || { echo "::error::apk index 生成失败"; exit 1; }
-          else
-              echo "::warning::host apk 未找到, packages.adb 未生成 (staging_dir/host/bin/apk)"
-          fi
-          du -sh files/www/kmods 2>/dev/null || true
-          ls -lh files/www/kmods/packages.adb 2>/dev/null || echo "packages.adb 不存在 (见上方警告; 紧随的 Compile firmware 仍会生成镜像)"
 
-      - name: Compile firmware
+      - name: Compile firmware and stage kmods (single pass)
         if: steps.profgate.outputs.in_scope == 'true' && steps.llvmgate.outputs.llvm_status != 'paused'
         id: compile
         env:
@@ -436,6 +376,38 @@ jobs:
           else
             make -j1 V=s 2>&1 | tee build.log
           fi
+          # ==== 收集 kmod .apk 到 files/www/kmods (同一次 make 产物，无需二次编译) ====
+          mkdir -p files/www/kmods
+          echo "== .config 中 =m 的 kmod 候选 =="
+          grep -E "^CONFIG_PACKAGE_kmod-.*=m$" .config | sed 's/^CONFIG_PACKAGE_//;s/=m$//' | sort > /tmp/candidates.txt
+          wc -l /tmp/candidates.txt
+          COPIED=0
+          while read -r m; do
+            [ -n "$m" ] || continue
+            f=$(find bin/packages -name "${m}-*.apk" 2>/dev/null | head -1); [ -n "$f" ] || f=$(find bin -name "${m}-*.apk" 2>/dev/null | head -1)
+            if [ -n "$f" ]; then cp -v "$f" files/www/kmods/; COPIED=$((COPIED+1)); else echo "::warning::候选 $m 无 .apk 产物, 跳过"; fi
+          done < /tmp/candidates.txt
+          echo "已复制 $COPIED 个 .apk 到 files/www/kmods"
+          # 硬校验 (v28): 本地仓库为空即整机型失败
+          if [ "$COPIED" -eq 0 ]; then echo "::error::本地 kmod 仓库为空 (COPIED=0); 检查 bin/packages 路径"; exit 1; fi
+          # 生成 packages.adb (优先使用 OpenWrt 构建环境中的 apk，避免误拿 Android SDK 的 apk)
+          APK=""
+          if [ -f "staging_dir/host/bin/apk" ]; then
+              APK="staging_dir/host/bin/apk"
+          elif [ -f "bin/apk" ]; then
+              APK="bin/apk"
+          else
+              APK=$(command -v apk 2>/dev/null || true)
+          fi
+          if [ -n "$APK" ]; then
+              echo "host apk: $APK"
+              case "$APK" in /*) ;; *) APK="$(pwd)/$APK";; esac
+              (cd files/www/kmods && "$APK" index --allow-untrusted -o packages.adb *.apk) && echo "packages.adb 生成 OK" || { echo "::error::apk index 生成失败"; exit 1; }
+          else
+              echo "::warning::host apk 未找到, packages.adb 未生成 (staging_dir/host/bin/apk)"
+          fi
+          du -sh files/www/kmods 2>/dev/null || true
+          ls -lh files/www/kmods/packages.adb 2>/dev/null || echo "packages.adb 不存在"
 
       - name: Upload build logs on failure
         if: failure() && steps.profgate.outputs.in_scope == 'true'
