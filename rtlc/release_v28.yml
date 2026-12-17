@@ -402,7 +402,7 @@ jobs:
           if [ -n "$APK" ]; then
               echo "host apk: $APK"
               case "$APK" in /*) ;; *) APK="$(pwd)/$APK";; esac
-              (cd files/www/kmods && "$APK" index --allow-untrusted -o packages.adb *.apk) && echo "packages.adb 生成 OK" || { echo "::error::apk index 生成失败"; exit 1; }
+              (cd files/www/kmods && "$APK" --allow-untrusted mkndx --output packages.adb *.apk) && echo "packages.adb 生成 OK" || { echo "::error::apk mkndx 生成 packages.adb 失败"; exit 1; }
           else
               echo "::warning::host apk 未找到, packages.adb 未生成 (staging_dir/host/bin/apk)"
           fi
