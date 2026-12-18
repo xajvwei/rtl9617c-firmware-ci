@@ -284,7 +284,8 @@ jobs:
           #       VIKINGYFY 对照补齐的全部 kmod 候选 (即原 =y 预装清单的并集)。固件本体不再 =y 它们,
           #       改为以 =m 进入编译产物 packages 目录后打包进本地仓库; 主线软件依赖若拉起其中某项,
           #       defconfig 会自动把该项提升为 =y 进固件 (仓库里仍留同名包, 不影响)。
-          REPO_KMODS="kmod-tun kmod-nft-tproxy kmod-nft-socket kmod-nft-redir kmod-nft-xfrm kmod-nft-queue kmod-nfnetlink kmod-nfnetlink-queue kmod-ipt-nfqueue kmod-sched-connmark kmod-sched-ctinfo kmod-sched kmod-wireguard kmod-gre kmod-gre6 kmod-vxlan kmod-geneve kmod-ip-vti kmod-l2tp kmod-nf-nathelper kmod-nf-nathelper-extra kmod-veth kmod-ipsec kmod-ipsec4 kmod-ipsec6 kmod-iptunnel4 kmod-iptunnel6 kmod-iptunnel kmod-ipt-ipsec kmod-ipt-hashlimit kmod-ipt-iprange kmod-ipt-conntrack-extra kmod-ipt-nat kmod-ipt-raw kmod-ata-core kmod-ata-ahci kmod-nvme kmod-fuse kmod-fs-btrfs kmod-fs-ksmbd kmod-tls kmod-cryptodev kmod-bonding kmod-dummy kmod-dsa kmod-inet-diag kmod-inet-mptcp-diag kmod-netlink-diag kmod-mtd-rw kmod-nf-nat6 kmod-nft-arp kmod-nft-bridge kmod-nft-connlimit kmod-nft-dup-inet kmod-nft-netdev kmod-ovpn-backports kmod-mppe"
+          # 注: kmod-nft-redir 已从候选集移除 —— 本内核树无此符号, 每次编译都会触发 ::warning
+          REPO_KMODS="kmod-tun kmod-nft-tproxy kmod-nft-socket kmod-nft-xfrm kmod-nft-queue kmod-nfnetlink kmod-nfnetlink-queue kmod-ipt-nfqueue kmod-sched-connmark kmod-sched-ctinfo kmod-sched kmod-wireguard kmod-gre kmod-gre6 kmod-vxlan kmod-geneve kmod-ip-vti kmod-l2tp kmod-nf-nathelper kmod-nf-nathelper-extra kmod-veth kmod-ipsec kmod-ipsec4 kmod-ipsec6 kmod-iptunnel4 kmod-iptunnel6 kmod-iptunnel kmod-ipt-ipsec kmod-ipt-hashlimit kmod-ipt-iprange kmod-ipt-conntrack-extra kmod-ipt-nat kmod-ipt-raw kmod-ata-core kmod-ata-ahci kmod-nvme kmod-fuse kmod-fs-btrfs kmod-fs-ksmbd kmod-tls kmod-cryptodev kmod-bonding kmod-dummy kmod-dsa kmod-inet-diag kmod-inet-mptcp-diag kmod-netlink-diag kmod-mtd-rw kmod-nf-nat6 kmod-nft-arp kmod-nft-bridge kmod-nft-connlimit kmod-nft-dup-inet kmod-nft-netdev kmod-ovpn-backports kmod-mppe"
           # USB 类仅带 USB 口机型加入仓库候选 (DTS 核实: PT1500-H01/H10 无 &usb3 节点、不启用 USB 控制器; 其余 6 机型有 USB 口)
           USB_KMODS="kmod-usb3 kmod-usb-core kmod-usb-dwc3 kmod-usb-ohci kmod-usb-uhci kmod-usb2 kmod-usb-storage kmod-usb-storage-extras kmod-usb-storage-uas kmod-usb-audio kmod-usb-net kmod-usb-net-asix kmod-usb-net-asix-ax88179 kmod-usb-net-cdc-eem kmod-usb-net-cdc-ether kmod-usb-net-cdc-mbim kmod-usb-net-cdc-ncm kmod-usb-net-cdc-subset kmod-usb-net-huawei-cdc-ncm kmod-usb-net-ipheth kmod-usb-net-rndis kmod-usb-net-rtl8150 kmod-usb-net-rtl8152 kmod-usb-net-sierrawireless"
           case "${{ matrix.profile }}" in
@@ -296,6 +297,17 @@ jobs:
               echo "USB kmod 加入本地仓库候选集: $PROFILE"
               ;;
           esac
+          # ==== 编译期强制内置 (BUILDIN_KMODS) ====
+          # 判据: 固件已强制启用的 LuCI 应用运行时需要, 且内核 config 未内建该功能;
+          #       若留在仓库(默认未装)会导致对应功能静默失效。这些项 =y 进固件本体,
+          #       打包步骤只挑 =m, 故不会进 /www/kmods 仓库。
+          # QoS v2: cockpit.js 的 PE 场景用 fq_codel (由 kmod-sched 提供 codel/fq);
+          #         conntrack.js 流控打标用 connmark/ctinfo。内核仅内建 ets/tbf/mqprio/ingress。
+          BUILDIN_KMODS="kmod-sched kmod-sched-connmark kmod-sched-ctinfo"
+          for m in $BUILDIN_KMODS; do
+            echo "CONFIG_PACKAGE_${m}=y" >> .config
+            echo "  builtin(编译期内置): $m =y"
+          done
           for m in $REPO_KMODS; do
             grep -q "^CONFIG_PACKAGE_${m}=[ym]" .config || echo "CONFIG_PACKAGE_${m}=m" >> .config
           done
