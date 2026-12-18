@@ -245,6 +245,15 @@ jobs:
           CONFIG_PACKAGE_luci-app-argon-config=y
           # Argon 简体中文语言包 (zh_Hans, 与全局语言开关配套, 显式打开避免 defconfig 漏选)
           CONFIG_PACKAGE_luci-i18n-argon-config-zh-cn=y
+          # Argon v3.2.2 运行依赖 (LUCI_DEPENDS 的 + 项, 显式写死兜底; 体积优先保证功能完整)
+          # 这些包在主题 =y 时 defconfig 本会自动拉起, 此处显式固化以防依赖解析异常
+          CONFIG_PACKAGE_wget-ssl=y
+          CONFIG_PACKAGE_ca-bundle=y
+          CONFIG_PACKAGE_jsonfilter=y
+          CONFIG_PACKAGE_ucode-mod-math=y
+          CONFIG_PACKAGE_flock=y
+          CONFIG_PACKAGE_coreutils=y
+          CONFIG_PACKAGE_coreutils-timeout=y
           # ==== 常用 LuCI 应用 ====
           CONFIG_PACKAGE_luci-app-firewall=y
           CONFIG_PACKAGE_luci-app-rtl9617c-pon=y
