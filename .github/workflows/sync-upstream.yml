@@ -68,11 +68,12 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # 每次同步都检查 jerrykuku/luci-theme-argon 的最新 release；
-          # 若 feeds.conf.default 固定的 commit 落后，则更新到最新并单独 commit。
+          # 每次同步都检查 jerrykuku/luci-theme-argon 的最新 release（不锁死版本）：
+          # 以 releases/latest 为准，解引用 annotated tag 拿到真实 commit；
+          # 若 feeds.conf.default 的 pin 落后，就同步更新「版本标记 + commit sha」并单独 commit。
           rm -f /tmp/argon_changed
           python3 - <<'PY'
-          import sys, json, urllib.request, os, re
+          import json, urllib.request, os, re
           token = os.environ["GH_TOKEN"]
           out = os.environ.get("GITHUB_OUTPUT")
           def emit(k, v):
@@ -97,25 +98,29 @@ jobs:
               if not m:
                   raise RuntimeError("feeds.conf.default 中未找到 argon 固定 sha")
               current = m.group(2)
-              print(f"Argon latest={latest} target={target[:12]} current={current[:12]}")
-              if target == current:
+              v = re.search(r"当前版本: (\S+)", content)
+              current_ver = v.group(1) if v else "unknown"
+              print(f"Argon latest={latest} target={target[:12]} current={current[:12]} (current_ver={current_ver})")
+              if target == current and latest == current_ver:
                   emit("changed", "false")
               else:
                   new = re.sub(r"(luci-theme-argon\.git\^)[0-9a-f]{40}", r"\g<1>" + target, content)
+                  new = re.sub(r"当前版本: \S+", "当前版本: " + latest, new)
                   open("feeds.conf.default", "w").write(new)
-                  open("/tmp/argon_changed", "w").write(latest + " " + target)
+                  open("/tmp/argon_changed", "w").write(f"{latest} {target} {current_ver}")
                   emit("changed", "true")
                   emit("latest", latest)
                   emit("sha", target)
+                  emit("oldver", current_ver)
           except Exception as e:
               print(f"::warning::Argon 版本检查失败，跳过本次主题同步: {e}")
               emit("changed", "false")
           PY
           if [ -f /tmp/argon_changed ]; then
-            read -r LATEST SHA < /tmp/argon_changed
+            read -r LATEST SHA OLDVER < /tmp/argon_changed
             git add feeds.conf.default
-            git commit -m "chore: bump luci-theme-argon to ${LATEST} (${SHA:0:12})"
-            echo "::notice::✅ Argon 主题已升级到 ${LATEST}"
+            git commit -m "chore: bump luci-theme-argon ${OLDVER} -> ${LATEST} (${SHA:0:12})"
+            echo "::notice::✅ Argon 主题已跟随最新 release：${OLDVER} -> ${LATEST}"
           fi
 
       - name: Push synced master
