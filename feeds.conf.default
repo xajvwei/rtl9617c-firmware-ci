@@ -6,8 +6,10 @@ src-git video https://github.com/openwrt/video.git^cad79c97f6aa54949a9a5846a8fb6
 # Track rtl9617c-packages and rtl9617c-toys main during development; replace ';main' with '^<40-char-sha>' when tagging a release.
 src-git rtl9617c https://github.com/crysister/rtl9617c-packages.git;main
 src-git rtl9617c_toys https://github.com/crysister/rtl9617c-toys.git;main
-# jerrykuku luci-theme-argon (3.0 branch for OpenWrt 21.02+/24.10+, includes zh_Hans language pack)
-src-git argon https://github.com/jerrykuku/luci-theme-argon.git;3.0
+# jerrykuku luci-theme-argon — pinned to v3.2.2 (annotated tag -> commit 435760b1).
+# v3.2.2 supports apk builds and bundles zh_Hans translations; sync-upstream.yml
+# checks upstream releases and bumps this pin automatically when a newer tag lands.
+src-git argon https://github.com/jerrykuku/luci-theme-argon.git^435760b1b4ae223a56acb6814718271e82d12964
 #src-git targets https://github.com/openwrt/targets.git
 #src-git oldpackages http://git.openwrt.org/packages.git
 #src-link custom /usr/src/openwrt/custom-feed

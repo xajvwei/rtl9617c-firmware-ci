@@ -63,14 +63,69 @@ jobs:
             echo "merged=false" >> "$GITHUB_OUTPUT"
           fi
 
+      - name: Check & bump Argon theme pin
+        id: argon
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          # 每次同步都检查 jerrykuku/luci-theme-argon 的最新 release；
+          # 若 feeds.conf.default 固定的 commit 落后，则更新到最新并单独 commit。
+          rm -f /tmp/argon_changed
+          python3 - <<'PY'
+          import sys, json, urllib.request, os, re
+          token = os.environ["GH_TOKEN"]
+          out = os.environ.get("GITHUB_OUTPUT")
+          def emit(k, v):
+              line = f"{k}={v}\n"
+              if out:
+                  with open(out, "a") as f: f.write(line)
+              print(line, end="")
+          def api(url):
+              req = urllib.request.Request(
+                  url,
+                  headers={"Authorization": f"Bearer {token}", "User-Agent": "sync-upstream", "Accept": "application/vnd.github+json"})
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  return json.load(r)
+          try:
+              latest = api("https://api.github.com/repos/jerrykuku/luci-theme-argon/releases/latest")["tag_name"]
+              ref = api("https://api.github.com/repos/jerrykuku/luci-theme-argon/git/ref/tags/" + latest)["object"]
+              if ref["type"] == "tag":  # annotated tag -> 解引用到真实 commit
+                  ref = api("https://api.github.com/repos/jerrykuku/luci-theme-argon/git/tags/" + ref["sha"])["object"]
+              target = ref["sha"]
+              content = open("feeds.conf.default").read()
+              m = re.search(r"(luci-theme-argon\.git\^)([0-9a-f]{40})", content)
+              if not m:
+                  raise RuntimeError("feeds.conf.default 中未找到 argon 固定 sha")
+              current = m.group(2)
+              print(f"Argon latest={latest} target={target[:12]} current={current[:12]}")
+              if target == current:
+                  emit("changed", "false")
+              else:
+                  new = re.sub(r"(luci-theme-argon\.git\^)[0-9a-f]{40}", r"\g<1>" + target, content)
+                  open("feeds.conf.default", "w").write(new)
+                  open("/tmp/argon_changed", "w").write(latest + " " + target)
+                  emit("changed", "true")
+                  emit("latest", latest)
+                  emit("sha", target)
+          except Exception as e:
+              print(f"::warning::Argon 版本检查失败，跳过本次主题同步: {e}")
+              emit("changed", "false")
+          PY
+          if [ -f /tmp/argon_changed ]; then
+            read -r LATEST SHA < /tmp/argon_changed
+            git add feeds.conf.default
+            git commit -m "chore: bump luci-theme-argon to ${LATEST} (${SHA:0:12})"
+            echo "::notice::✅ Argon 主题已升级到 ${LATEST}"
+          fi
+
       - name: Push synced master
-        if: steps.merge.outputs.merged == 'true'
+        if: steps.merge.outputs.merged == 'true' || steps.argon.outputs.changed == 'true'
         run: git push origin master
 
       - name: Trigger Build Firmware Release
-        if: steps.merge.outputs.merged == 'true'
+        if: steps.merge.outputs.merged == 'true' || steps.argon.outputs.changed == 'true'
         run: |
-          echo "同步完成，正在用 workflow_dispatch 触发 Build Firmware Release..."
+          echo "同步完成（上游合并=${{ steps.merge.outputs.merged }} / 主题更新=${{ steps.argon.outputs.changed }}），正在用 workflow_dispatch 触发 Build Firmware Release..."
           curl -s -f -X POST \
             -H "Accept: application/vnd.github+json" \
             -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
@@ -89,12 +144,13 @@ jobs:
       - name: Notify sync result
         if: always()
         run: |
-          if [ "${{ steps.check.outputs.changed }}" = "true" ]; then
-            if [ "${{ steps.merge.outputs.merged }}" = "true" ]; then
-              echo "::notice::✅ 上游同步成功，已触发固件编译"
-            else
-              echo "::warning::⚠️ 上游同步冲突，需手动处理"
-            fi
+          UP="${{ steps.check.outputs.changed }}"
+          MG="${{ steps.merge.outputs.merged }}"
+          AR="${{ steps.argon.outputs.changed }}"
+          if [ "$UP" = "true" ] && [ "$MG" != "true" ]; then
+            echo "::warning::⚠️ 上游同步冲突，需手动处理"
+          elif [ "$UP" = "true" ] || [ "$AR" = "true" ]; then
+            echo "::notice::✅ 同步完成（上游更新=$UP / Argon主题更新=$AR），已触发固件编译"
           else
-            echo "::notice::ℹ️ 上游无新提交，跳过同步"
+            echo "::notice::ℹ️ 上游与 Argon 主题均无更新，跳过"
           fi
