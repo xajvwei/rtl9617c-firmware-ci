@@ -241,10 +241,13 @@ jobs:
           CONFIG_LUCI_LANG_zh_Hans=y
           # ==== 主题: Argon v3.2.2 (并设为默认) ====
           CONFIG_PACKAGE_luci-theme-argon=y
-          # Argon 设置界面兼容包 (v3.2.x 已集成进主题, 此空包负责旧配置迁移, 一并启用)
-          CONFIG_PACKAGE_luci-app-argon-config=y
-          # Argon 简体中文语言包 (zh_Hans, 与全局语言开关配套, 显式打开避免 defconfig 漏选)
-          CONFIG_PACKAGE_luci-i18n-argon-config-zh-cn=y
+          # 注: v3.2.x 已把 argon-config 设置界面集成进主题本体, 独立兼容空包
+          #     luci-app-argon-config / luci-i18n-argon-config-zh-cn 只存在于独立的 jerrykuku
+          #     argon feed; 该 feed 在 v3.2.2 (commit pin ^435760b1) 下 scripts/feeds 建索引失败
+          #     ("Ignoring feed 'argon' - index missing"), 两个符号不在 Kconfig 里。
+          #     2026-12-19 因强制 =y + 硬校验导致 8 机型全部在 Generate config 失败。
+          #     主题本体与简体中文由 luci feed 的 luci-theme-argon + 全局 CONFIG_LUCI_LANG_zh_Hans
+          #     提供 (本地编译实测已验证), 故不再写入/硬校验这两个兼容空包。
           # Argon v3.2.2 运行依赖 (LUCI_DEPENDS 的 + 项, 显式写死兜底; 体积优先保证功能完整)
           # 这些包在主题 =y 时 defconfig 本会自动拉起, 此处显式固化以防依赖解析异常
           CONFIG_PACKAGE_wget-ssl=y
@@ -327,7 +330,7 @@ jobs:
           echo "REPO_KMODS ($PROFILE): $REPO_KMODS" 
           make defconfig
           echo "===== 关键配置校验 (必须全部命中) ====="
-          for p in CONFIG_PACKAGE_luci CONFIG_PACKAGE_luci-ssl-openssl CONFIG_PACKAGE_uhttpd CONFIG_PACKAGE_uhttpd-mod-ubus CONFIG_PACKAGE_uhttpd-mod-ucode CONFIG_PACKAGE_rpcd-mod-luci CONFIG_PACKAGE_luci-theme-argon CONFIG_PACKAGE_luci-app-argon-config CONFIG_PACKAGE_luci-i18n-argon-config-zh-cn CONFIG_LUCI_LANG_zh_Hans CONFIG_PACKAGE_luci-app-firewall CONFIG_PACKAGE_luci-app-rtl9617c-pon CONFIG_PACKAGE_luci-app-rtl9617c-pe CONFIG_PACKAGE_luci-app-rtl9617c-iptv-v2 CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2 CONFIG_PACKAGE_luci-i18n-rtl9617c-iptv-v2-zh-cn; do
+          for p in CONFIG_PACKAGE_luci CONFIG_PACKAGE_luci-ssl-openssl CONFIG_PACKAGE_uhttpd CONFIG_PACKAGE_uhttpd-mod-ubus CONFIG_PACKAGE_uhttpd-mod-ucode CONFIG_PACKAGE_rpcd-mod-luci CONFIG_PACKAGE_luci-theme-argon CONFIG_LUCI_LANG_zh_Hans CONFIG_PACKAGE_luci-app-firewall CONFIG_PACKAGE_luci-app-rtl9617c-pon CONFIG_PACKAGE_luci-app-rtl9617c-pe CONFIG_PACKAGE_luci-app-rtl9617c-iptv-v2 CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2 CONFIG_PACKAGE_luci-i18n-rtl9617c-iptv-v2-zh-cn; do
             grep -q "^${p}=y" .config || { echo "::error::关键包 $p 未启用，请检查 LuCI feed 是否正确挂载"; exit 1; }
           done
           # FTTR 复核: 命中机型应启用 (choice 选 Tianyi 时 openwrt-fttr 才带 kmod-tyfza1-cane-fpga)
