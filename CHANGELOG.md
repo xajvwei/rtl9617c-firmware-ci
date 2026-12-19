@@ -1,3 +1,11 @@
+## v32（2026-12-19）— 修复 12-19 定时构建 8 机型全失败：移除 argon 兼容空包硬校验 [skip ci]
+
+- **今天为什么没有固件（GitHub 侧）**：12-19 北京 08:57 的定时构建 run `50421820977` 确实触发，但 8 个机型全部在 "Generate per-device config" 步骤 failure，未产出固件、未发新版（最新 Release 仍为 `202612181131`）。
+- **根因**：昨天提交 `e5c9817f` 把 argon feed 从 `;3.0` 分支改为锁 commit `^435760b1`（v3.2.2）；该 commit 下 `scripts/feeds` 为 argon 建索引失败（`feeds/argon.index` 生成不了、`Ignoring feed 'argon' - index missing`），`luci-app-argon-config` / `luci-i18n-argon-config-zh-cn` 两个符号不在 Kconfig。而 v28 期间把这两个包写进 `.config` 并加入硬校验循环，defconfig 后不命中 → `::error::关键包 CONFIG_PACKAGE_luci-app-argon-config 未启用` → exit 1。正是 12-18 记录预警的风险点。
+- **修复**：从 config 写入段与硬校验循环移除这两个兼容空包（v3.2.x 已把 argon-config 设置界面集成进主题本体，这两个只是旧配置迁移用的空包）。主题本体 `luci-theme-argon=y` 与全局 `CONFIG_LUCI_LANG_zh_Hans=y` 保留——本地 daily-sync-build 实测这两个符号可正常编入 8 机型固件并带简体中文。
+- **验证**：YAML 解析通过；config 步骤 `bash -n` 通过；确认硬校验行与 config 写入段已无这两个包（仅注释说明）。
+- **范围**：仅 GitHub Actions `release.yml`，不影响本地编译脚本。本次提交带 `[skip ci]`，不自动触发云端构建。
+
 ## v31（2026-12-16）— 回退 OpenAppFilter，改为收录 strongMan/strongSwan 所需 kmod [skip ci]
 
 - **回退**：按用户要求撤销 v30/v30.1 的 OpenAppFilter 收录（新增源码拉取步骤、`kmod-oaf` 等 3 个候选、相关提示与告警），`release.yml` / `CHANGELOG.md` 恢复到 v29 状态；回退提交 `796685d`，未触发编译。
