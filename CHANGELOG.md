@@ -1,7 +1,7 @@
 ## v33（2026-12-20）— 集成 rtl9617c-toys 温度/客户端统计插件，撤销旧 tempinfo 显示方案 [skip ci]
 
 - **温度显示缺失根因**：固件里其实已有 `cpu-thermal` 热区，`files/sbin/tempinfo` 也确实被 overlay 编进了 `/sbin`（构建日志可查）。但当前 luci feed（`5ee584a3`）的 `luci-mod-status-index.json` / `luci-mod-status.json` 两份 rpcd ACL 都没有给状态页授予 `luci.getTempInfo` 权限：`10_system.js` 调用 `luci.getTempInfo` 被 rpcd 拒绝，`tempinfo.tempinfo` 为空，Temperature 行根本不会插入。`files/etc/sysinfo` + `99-sysinfo-tweaks.sh` 那条路也是无效的——LuCI 状态页和 SSH MOTD（`99-system-info.sh`）都不读 `/etc/sysinfo`。
-- **改为官方插件**：`feeds.conf.default` 已含 `src-git rtl9617c_toys .../rtl9617c-toys.git;main`。现在在 `release.yml` 生成 `.config` 时强制写入 `luci-app-rtl9617c-status-temp=y` 与 `luci-app-rtl9617c-client-stats=y`（含 zh_Hans 语言包及 `rpcd-mod-ucode`/`ucode-mod-fs` 依赖），并加入关键包硬校验；前者经 `luci.rtl9617c-system` ubus 读取 `cpu-thermal` 温度并包装 `10_system`，后者经 `luci.rtl9617c-client-stats` 读取 hostpol 计数器包装 `40_dhcp`，均不修改 LuCI 上游文件。
+- **改为官方插件**：`feeds.conf.default` 已含 `src-git rtl9617c_toys .../rtl9617c-toys.git;main`。现在在 `release.yml` 生成 `.config` 时强制写入三个 toys 插件：`luci-app-rtl9617c-status-temp`（温度行）、`luci-app-rtl9617c-client-stats`（DHCP 租约统计）、`luci-app-rtl9617c-pon-bridge`（PON L2 硬件桥接助手），含 zh_Hans 语言包及 `rpcd-mod-ucode`/`ucode-mod-fs`/`ucode-mod-uci`/`ucode-mod-ubus` 依赖，并加入关键包硬校验；前两者经运行期包装 `10_system` / `40_dhcp`，均不修改 LuCI 上游文件。
 - **撤销旧改动**：删除 `files/sbin/tempinfo`、`files/etc/sysinfo`、`files/etc/uci-defaults/99-sysinfo-tweaks.sh`，并从 overlay 准备步骤移除 tempinfo 的复制/赋权/日志。
 - **本地构建**：新增可复用配置片段 `config/rtl9617c-toys.config`，README 本地构建段落改为 `cat config/rtl9617c-toys.config >> .config && make defconfig`；本地与线上使用同一组 CONFIG 开关。
 - **范围**：仓库侧改动，提交带 `[skip ci]` 不自动编译；本地 192.168.20.12 验证成功并推 NAS 后再按流程触发线上编译发布。
