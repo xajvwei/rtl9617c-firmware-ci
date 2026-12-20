@@ -1,7 +1,11 @@
 name: Build Firmware Release
 
+# 【2026-12-20 流程约束】线上构建必须以本地 192.168.20.12 构建成功为前提：
+#   - 05:00 线上同步只同步代码，不再 dispatch 编译；
+#   - 06:00 定时构建检查当天 build-status/<北京日期>.json 成功标记，无标记则跳过；
+#   - 本地构建成功并推 NAS 后，写入成功标记并 dispatch，构建时间随本地完成情况动态调整。
 on:
-  # 每日定时构建（UTC 22:00 = 北京次日 06:00），在上游同步（04:00）之后
+  # 每日定时构建（UTC 22:00 = 北京 06:00），仅当本地成功标记存在时才真正编译
   schedule:
     - cron: '0 22 * * *'
   # 仅手动触发 / v* tag (push 触发会误跑全量编译, 故关闭 push 触发)
@@ -33,13 +37,73 @@ env:
   SUBTARGET: generic
 
 jobs:
+  gate:
+    name: Gate - local build success
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      proceed: ${{ steps.check.outputs.proceed }}
+      reason: ${{ steps.check.outputs.reason }}
+    steps:
+      - name: Checkout master
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 1
+
+      - name: Check local success marker for today
+        id: check
+        env:
+          EVENT: ${{ github.event_name }}
+          UPLOAD_RELEASE: ${{ inputs.upload_release }}
+          REF: ${{ github.ref }}
+        run: |
+          TODAY=$(TZ='Asia/Shanghai' date +%F)
+          MARKER="build-status/${TODAY}.json"
+          echo "event=$EVENT ref=$REF today=$TODAY marker=$MARKER"
+          # 手动验证构建（不发布）与版本 tag 构建不受本地标记门禁约束
+          if [ "$EVENT" = "workflow_dispatch" ] && [ "$UPLOAD_RELEASE" = "false" ]; then
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+            echo "reason=manual test build (upload_release=false)" >> "$GITHUB_OUTPUT"
+            echo "::notice::手动验证构建（不发布），跳过本地成功标记门禁"
+            exit 0
+          fi
+          if [[ "$REF" == refs/tags/v* ]]; then
+            echo "proceed=true" >> "$GITHUB_OUTPUT"
+            echo "reason=version tag build" >> "$GITHUB_OUTPUT"
+            echo "::notice::版本 tag 构建，跳过本地成功标记门禁"
+            exit 0
+          fi
+          if [ ! -f "$MARKER" ]; then
+            echo "proceed=false" >> "$GITHUB_OUTPUT"
+            echo "reason=local success marker missing for $TODAY" >> "$GITHUB_OUTPUT"
+            echo "::notice::未找到本地成功标记 $MARKER，跳过本次线上构建；待本地 192.168.20.12 构建成功并推送标记后再触发"
+            exit 0
+          fi
+          python3 - "$MARKER" "$TODAY" <<'PY'
+          import json, sys
+          path, today = sys.argv[1], sys.argv[2]
+          try:
+              d = json.load(open(path, encoding="utf-8"))
+          except Exception as e:
+              print(f"::error::成功标记解析失败 {path}: {e}")
+              sys.exit(1)
+          if d.get("status") != "success" or d.get("date") != today:
+              print(f"::error::成功标记无效: status={d.get('status')} date={d.get('date')} expected={today}")
+              sys.exit(1)
+          lb = d.get("local_build", {})
+          print(f"本地成功标记有效: {path} host={lb.get('host')} finished={lb.get('finished_at')} argon={lb.get('argon_version')}")
+          PY
+          echo "proceed=true" >> "$GITHUB_OUTPUT"
+          echo "reason=local success marker verified" >> "$GITHUB_OUTPUT"
+
   build:
     name: Build ${{ matrix.display }}
-    # 仅 master 分支、v* tag 与手动触发执行（其他分支推送跳过）
+    needs: gate
     if: >-
-      github.event_name == 'workflow_dispatch' ||
-      github.ref == 'refs/heads/master' ||
-      startsWith(github.ref, 'refs/tags/v')
+      needs.gate.outputs.proceed == 'true' &&
+      (github.event_name == 'workflow_dispatch' ||
+       github.ref == 'refs/heads/master' ||
+       startsWith(github.ref, 'refs/tags/v'))
     # 固定 24.04：wfo/pe-offload 固件构建需要 clang-18/lld-18（Makefile 优先选用带版本号工具），
     # ubuntu-latest 只有 clang 20+，其 lld orphan-section 处理会导致 PE code overlaps mailbox 链接失败
     runs-on: ubuntu-24.04
@@ -144,11 +208,56 @@ jobs:
             ccache-rtl9617c-${{ matrix.profile }}-
             ccache-rtl9617c-
 
+      # 【A 方案 2026-12-20】jerrykuku v3.2.2 的 Makefile 在仓库根目录，scripts/feeds
+      # 的 scan.mk 只能索引 <子目录>/Makefile，直接 src-git 会报
+      # "Ignoring feed 'argon' - index missing" 并回退 luci feed 的 3.1.4。
+      # 这里按 pin 把源码检出到 argon-feed/luci-theme-argon/，再用 src-link 接到 luci 之前。
+      - name: Resolve Argon pin from feeds.conf.default
+        if: steps.profgate.outputs.in_scope == 'true'
+        id: argonpin
+        run: |
+          python3 - <<'PY'
+          import os, re
+          s = open("feeds.conf.default", encoding="utf-8").read()
+          m = re.search(r"^src-git\s+argon\s+\S+\^([0-9a-f]{40})", s, re.M)
+          if not m:
+              raise SystemExit("::error::feeds.conf.default 中未找到 argon pin")
+          print("argon pin:", m.group(1))
+          with open(os.environ["GITHUB_OUTPUT"], "a") as f:
+              f.write("pin=" + m.group(1) + "\n")
+          PY
+      - name: Checkout Argon source at pin
+        if: steps.profgate.outputs.in_scope == 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: jerrykuku/luci-theme-argon
+          ref: ${{ steps.argonpin.outputs.pin }}
+          path: argon-feed/luci-theme-argon
+          fetch-depth: 1
+      - name: Switch feeds.conf to src-link argon
+        if: steps.profgate.outputs.in_scope == 'true'
+        run: |
+          python3 - <<'PY'
+          import os, re
+          p = "feeds.conf.default"
+          lines = [l.rstrip("\n") for l in open(p, encoding="utf-8")]
+          lines = [l for l in lines if not re.match(r"^src-git\s+argon\s+", l)]
+          link = "src-link argon " + os.path.abspath("argon-feed")
+          i = next(i for i, l in enumerate(lines) if re.match(r"^src-git\s+luci\s+", l))
+          lines.insert(i, link)
+          open(p, "w", encoding="utf-8").write("\n".join(lines) + "\n")
+          print("inserted:", link, "before luci")
+          PY
+
       - name: Update and install feeds
         if: steps.profgate.outputs.in_scope == 'true'
         run: |
           ./scripts/feeds update -a
           ./scripts/feeds install -a
+          test -f feeds/argon.index || { echo "::error::argon.index 未生成"; exit 1; }
+          test -e package/feeds/argon/luci-theme-argon || { echo "::error::argon 主题未安装到 package/feeds/argon"; exit 1; }
+          echo "=== argon feed 索引校验 ==="
+          grep -B2 -A2 '^Package: luci-theme-argon$' feeds/argon.tmp/.packageinfo | head -6
 
       # rust 版本升级 (v23): 1.96.1 的 CI LLVM 产物已被官方删除 (404/delete-marker),
       # 升到 1.98.1 (2026-09-03 发布, CI LLVM 产物实测存活 200)。仅改 PKG_VERSION/PKG_HASH,
@@ -242,12 +351,10 @@ jobs:
           # ==== 主题: Argon v3.2.2 (并设为默认) ====
           CONFIG_PACKAGE_luci-theme-argon=y
           # 注: v3.2.x 已把 argon-config 设置界面集成进主题本体, 独立兼容空包
-          #     luci-app-argon-config / luci-i18n-argon-config-zh-cn 只存在于独立的 jerrykuku
-          #     argon feed; 该 feed 在 v3.2.2 (commit pin ^435760b1) 下 scripts/feeds 建索引失败
-          #     ("Ignoring feed 'argon' - index missing"), 两个符号不在 Kconfig 里。
-          #     2026-12-19 因强制 =y + 硬校验导致 8 机型全部在 Generate config 失败。
-          #     主题本体与简体中文由 luci feed 的 luci-theme-argon + 全局 CONFIG_LUCI_LANG_zh_Hans
-          #     提供 (本地编译实测已验证), 故不再写入/硬校验这两个兼容空包。
+          #     luci-app-argon-config / luci-i18n-argon-config-zh-cn 只是迁移用空包, 非必需。
+          #     2026-12-20 起按 pin 检出上游源码到 argon-feed/luci-theme-argon/，
+          #     用 src-link argon 接在 luci 之前，argon.index 正常生成，主题版本由 pin
+          #     决定 (当前 3.2.2)，不再回退 luci feed 的 3.1.4。
           # Argon v3.2.2 运行依赖 (LUCI_DEPENDS 的 + 项, 显式写死兜底; 体积优先保证功能完整)
           # 这些包在主题 =y 时 defconfig 本会自动拉起, 此处显式固化以防依赖解析异常
           CONFIG_PACKAGE_wget-ssl=y
@@ -518,13 +625,14 @@ jobs:
 
   release:
     name: Publish Release
-    needs: build
+    needs: [gate, build]
     runs-on: ubuntu-24.04
     # 部分成功即可发布 (v22): 能编的先发、编不了的跳过, 不被单个机型拖垮整体;
     # 仅当没有任何固件产物时才不发版。手动 dispatch 且 upload_release=false 时不发布。
     if: >-
       always() &&
       !cancelled() &&
+      needs.gate.outputs.proceed == 'true' &&
       needs.build.result != 'cancelled' &&
       inputs.upload_release != 'false'
     steps:
