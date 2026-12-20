@@ -151,9 +151,14 @@ CONFIG_TARGET_rtl9617c=y
 CONFIG_TARGET_rtl9617c_generic=y
 CONFIG_TARGET_rtl9617c_generic_DEVICE_<设备profile>=y
 EOF
+cat config/rtl9617c-toys.config >> .config
 make defconfig
 make -j$(nproc)
 ```
+
+> `config/rtl9617c-toys.config` 把 `luci-app-rtl9617c-status-temp`（状态页温度行）和
+> `luci-app-rtl9617c-client-stats`（DHCP 租约 IPv6/速率/流量列）一起编入固件；
+> 线上构建同样强制启用这两个包。
 
 设备 profile 见 `target/linux/rtl9617c/image/Makefile`。输出位于 `bin/targets/rtl9617c/generic/`。完整构建环境配置参考 [上游 README](https://github.com/crysister/rtl9617c-immortalwrt#development)。
 

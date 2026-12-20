@@ -370,6 +370,15 @@ jobs:
           CONFIG_PACKAGE_luci-app-rtl9617c-pe=y
           CONFIG_PACKAGE_luci-app-rtl9617c-iptv-v2=y
           CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2=y
+          # ==== RTL9617C Toys (crysister/rtl9617c-toys): 状态页温度行 + DHCP 租约客户端统计 ====
+          # 取代旧的 files/sbin/tempinfo + /etc/sysinfo 方案；两个插件通过
+          # luci.rtl9617c-system / luci.rtl9617c-client-stats ubus 对象直接取数。
+          CONFIG_PACKAGE_luci-app-rtl9617c-status-temp=y
+          CONFIG_PACKAGE_luci-app-rtl9617c-client-stats=y
+          CONFIG_PACKAGE_luci-i18n-rtl9617c-status-temp-zh-cn=y
+          CONFIG_PACKAGE_luci-i18n-rtl9617c-client-stats-zh-cn=y
+          CONFIG_PACKAGE_rpcd-mod-ucode=y
+          CONFIG_PACKAGE_ucode-mod-fs=y
           CONFIG_PACKAGE_luci-app-ddns=y
           CONFIG_PACKAGE_luci-app-upnp=y
           CONFIG_PACKAGE_luci-app-wol=y
@@ -437,7 +446,7 @@ jobs:
           echo "REPO_KMODS ($PROFILE): $REPO_KMODS" 
           make defconfig
           echo "===== 关键配置校验 (必须全部命中) ====="
-          for p in CONFIG_PACKAGE_luci CONFIG_PACKAGE_luci-ssl-openssl CONFIG_PACKAGE_uhttpd CONFIG_PACKAGE_uhttpd-mod-ubus CONFIG_PACKAGE_uhttpd-mod-ucode CONFIG_PACKAGE_rpcd-mod-luci CONFIG_PACKAGE_luci-theme-argon CONFIG_LUCI_LANG_zh_Hans CONFIG_PACKAGE_luci-app-firewall CONFIG_PACKAGE_luci-app-rtl9617c-pon CONFIG_PACKAGE_luci-app-rtl9617c-pe CONFIG_PACKAGE_luci-app-rtl9617c-iptv-v2 CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2 CONFIG_PACKAGE_luci-i18n-rtl9617c-iptv-v2-zh-cn; do
+          for p in CONFIG_PACKAGE_luci CONFIG_PACKAGE_luci-ssl-openssl CONFIG_PACKAGE_uhttpd CONFIG_PACKAGE_uhttpd-mod-ubus CONFIG_PACKAGE_uhttpd-mod-ucode CONFIG_PACKAGE_rpcd-mod-luci CONFIG_PACKAGE_luci-theme-argon CONFIG_LUCI_LANG_zh_Hans CONFIG_PACKAGE_luci-app-firewall CONFIG_PACKAGE_luci-app-rtl9617c-pon CONFIG_PACKAGE_luci-app-rtl9617c-pe CONFIG_PACKAGE_luci-app-rtl9617c-iptv-v2 CONFIG_PACKAGE_luci-app-rtl9617c-qos-v2 CONFIG_PACKAGE_luci-i18n-rtl9617c-iptv-v2-zh-cn CONFIG_PACKAGE_luci-app-rtl9617c-status-temp CONFIG_PACKAGE_luci-app-rtl9617c-client-stats CONFIG_PACKAGE_luci-i18n-rtl9617c-status-temp-zh-cn CONFIG_PACKAGE_luci-i18n-rtl9617c-client-stats-zh-cn CONFIG_PACKAGE_rpcd-mod-ucode CONFIG_PACKAGE_ucode-mod-fs; do
             grep -q "^${p}=y" .config || { echo "::error::关键包 $p 未启用，请检查 LuCI feed 是否正确挂载"; exit 1; }
           done
           # FTTR 复核: 命中机型应启用 (choice 选 Tianyi 时 openwrt-fttr 才带 kmod-tyfza1-cane-fpga)
@@ -466,20 +475,20 @@ jobs:
           grep -E "^CONFIG_PACKAGE_(luci|uhttpd)=" .config | sort -u
           grep -E "CONFIG_TARGET_.*_DEVICE_.*=y|CONFIG_TARGET_PROFILE" .config
 
-      - name: Prepare files/ overlay (profile.d + first-boot defaults + tempinfo)
+      - name: Prepare files/ overlay (profile.d + first-boot defaults)
         if: steps.profgate.outputs.in_scope == 'true' && steps.llvmgate.outputs.llvm_status != 'paused'
         run: |
-          mkdir -p files/etc/profile.d files/etc/uci-defaults files/sbin
+          mkdir -p files/etc/profile.d files/etc/uci-defaults
           # 工作目录即 workspace 时源与目标是同一文件，cp 会报错，故加 src!=dst 保护
-          for f in files/etc/profile.d/99-system-info.sh files/etc/uci-defaults/99-set-timezone-luci-zh.sh files/sbin/tempinfo files/etc/uci-defaults/99-kmod-localrepo.sh; do
+          for f in files/etc/profile.d/99-system-info.sh files/etc/uci-defaults/99-set-timezone-luci-zh.sh files/etc/uci-defaults/99-kmod-localrepo.sh; do
             [ -e "${GITHUB_WORKSPACE}/$f" ] || continue
             [ "${GITHUB_WORKSPACE}/$f" != "$PWD/$f" ] && cp -v "${GITHUB_WORKSPACE}/$f" "$f" || echo "skip (same file): $f"
           done
-          chmod 755 files/etc/profile.d/99-system-info.sh files/etc/uci-defaults/99-set-timezone-luci-zh.sh files/sbin/tempinfo files/etc/uci-defaults/99-kmod-localrepo.sh 2>/dev/null || true
-          ls -l files/etc/profile.d/ files/etc/uci-defaults/ files/sbin/
+          chmod 755 files/etc/profile.d/99-system-info.sh files/etc/uci-defaults/99-set-timezone-luci-zh.sh files/etc/uci-defaults/99-kmod-localrepo.sh 2>/dev/null || true
+          ls -l files/etc/profile.d/ files/etc/uci-defaults/
           head -1 files/etc/profile.d/99-system-info.sh
           cat files/etc/uci-defaults/99-set-timezone-luci-zh.sh
-          [ -f files/sbin/tempinfo ] && cat files/sbin/tempinfo || echo "tempinfo not found (CPU temp shows 'No temperature info')"
+          echo "温度显示由 luci-app-rtl9617c-status-temp 提供，不再使用 /sbin/tempinfo"
 
       - name: Download sources
         if: steps.profgate.outputs.in_scope == 'true' && steps.llvmgate.outputs.llvm_status != 'paused'
