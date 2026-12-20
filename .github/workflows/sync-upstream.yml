@@ -1,18 +1,19 @@
 name: Sync Upstream
-# 每天自动同步上游 crysister/rtl9617c-immortalwrt master 到本仓库。
-# 合并推送 master 后，主动用 workflow_dispatch API 触发 Build Firmware Release 编译发布。
-# 注意：本仓库是 fork，fork 的 schedule 默认禁用且易被 GitHub 丢弃；且 GITHUB_TOKEN 的
-# push 不会触发新工作流（release.yml 也已关闭 push 触发），故必须用 dispatch 串联链路，
-# 确保同步成功后一定进入编译，不依赖 Build 自己的 schedule。
+# 每天北京时间 05:00 同步上游 crysister/rtl9617c-immortalwrt master 到本仓库。
+# 【流程约束 2026-12-20】本工作流只做代码同步，不再 dispatch 编译。
+# 线上编译必须等本地 192.168.20.12 构建成功并写入 build-status/<北京日期>.json 成功标记：
+#   - 06:00 定时构建检查到当天标记才真正编译；
+#   - 本地成功后由 dispatch 立即触发，时间随本地完成时间动态前移/后移。
+# Argon pin 升级也必须先在本地验证 argon feed 索引 + 编译成功，再随代码同步线上。
+# fork 的 schedule 默认禁用且易被 GitHub 丢弃，故保留 05:30 备用触发。
 on:
   schedule:
-    - cron: '0 22 * * *'  # UTC 22:00 = 北京时间每天早上 06:00
-    - cron: '30 22 * * *' # 备用触发（北京 06:30），主时间点被 GitHub 丢弃时兜底
+    - cron: '0 21 * * *'  # UTC 21:00 = 北京时间 05:00（上游同步）
+    - cron: '30 21 * * *' # 备用触发（北京 05:30），主时间点被 GitHub 丢弃时兜底
   workflow_dispatch:  # 手动触发
 
 permissions:
   contents: write
-  actions: write  # 允许同步成功后用 GITHUB_TOKEN 调 workflow_dispatch API 触发编译
 
 concurrency:
   group: sync-upstream
@@ -63,24 +64,17 @@ jobs:
             echo "merged=false" >> "$GITHUB_OUTPUT"
           fi
 
-      - name: Check & bump Argon theme pin
+      - name: Check Argon upstream pin (report only)
         id: argon
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          # 每次同步都检查 jerrykuku/luci-theme-argon 的最新 release（不锁死版本）：
-          # 以 releases/latest 为准，解引用 annotated tag 拿到真实 commit；
-          # 若 feeds.conf.default 的 pin 落后，就同步更新「版本标记 + commit sha」并单独 commit。
-          rm -f /tmp/argon_changed
+          # 【2026-12-20 流程调整】线上不再自动改 pin、不自动 commit、不触发编译。
+          # Argon 升级必须先在本地 192.168.20.12 验证 feed 索引与完整编译成功，
+          # 再由成功标记随代码同步线上；这里只报告差异，方便发现待升级项。
           python3 - <<'PY'
           import json, urllib.request, os, re
           token = os.environ["GH_TOKEN"]
-          out = os.environ.get("GITHUB_OUTPUT")
-          def emit(k, v):
-              line = f"{k}={v}\n"
-              if out:
-                  with open(out, "a") as f: f.write(line)
-              print(line, end="")
           def api(url):
               req = urllib.request.Request(
                   url,
@@ -90,54 +84,29 @@ jobs:
           try:
               latest = api("https://api.github.com/repos/jerrykuku/luci-theme-argon/releases/latest")["tag_name"]
               ref = api("https://api.github.com/repos/jerrykuku/luci-theme-argon/git/ref/tags/" + latest)["object"]
-              if ref["type"] == "tag":  # annotated tag -> 解引用到真实 commit
+              if ref["type"] == "tag":
                   ref = api("https://api.github.com/repos/jerrykuku/luci-theme-argon/git/tags/" + ref["sha"])["object"]
               target = ref["sha"]
               content = open("feeds.conf.default").read()
               m = re.search(r"(luci-theme-argon\.git\^)([0-9a-f]{40})", content)
-              if not m:
-                  raise RuntimeError("feeds.conf.default 中未找到 argon 固定 sha")
-              current = m.group(2)
+              current = m.group(2) if m else "unknown"
               v = re.search(r"当前版本: (\S+)", content)
               current_ver = v.group(1) if v else "unknown"
-              print(f"Argon latest={latest} target={target[:12]} current={current[:12]} (current_ver={current_ver})")
-              if target == current and latest == current_ver:
-                  emit("changed", "false")
+              print(f"Argon upstream latest={latest} sha={target[:12]} | repo pin={current[:12]} (标记版本={current_ver})")
+              if target != current or latest != current_ver:
+                  print("::notice::Argon 上游有新版本；请先在 192.168.20.12 本地验证并编译成功后，再更新 pin 同步线上（本工作流不会自动改动）")
               else:
-                  new = re.sub(r"(luci-theme-argon\.git\^)[0-9a-f]{40}", r"\g<1>" + target, content)
-                  new = re.sub(r"当前版本: \S+", "当前版本: " + latest, new)
-                  open("feeds.conf.default", "w").write(new)
-                  open("/tmp/argon_changed", "w").write(f"{latest} {target} {current_ver}")
-                  emit("changed", "true")
-                  emit("latest", latest)
-                  emit("sha", target)
-                  emit("oldver", current_ver)
+                  print("::notice::Argon pin 与上游最新 release 一致")
           except Exception as e:
-              print(f"::warning::Argon 版本检查失败，跳过本次主题同步: {e}")
-              emit("changed", "false")
+              print(f"::warning::Argon 上游版本探测失败（不影响同步）: {e}")
           PY
-          if [ -f /tmp/argon_changed ]; then
-            read -r LATEST SHA OLDVER < /tmp/argon_changed
-            git add feeds.conf.default
-            git commit -m "chore: bump luci-theme-argon ${OLDVER} -> ${LATEST} (${SHA:0:12})"
-            echo "::notice::✅ Argon 主题已跟随最新 release：${OLDVER} -> ${LATEST}"
-          fi
 
       - name: Push synced master
-        if: steps.merge.outputs.merged == 'true' || steps.argon.outputs.changed == 'true'
+        if: steps.merge.outputs.merged == 'true'
         run: git push origin master
 
-      - name: Trigger Build Firmware Release
-        if: steps.merge.outputs.merged == 'true' || steps.argon.outputs.changed == 'true'
-        run: |
-          echo "同步完成（上游合并=${{ steps.merge.outputs.merged }} / 主题更新=${{ steps.argon.outputs.changed }}），正在用 workflow_dispatch 触发 Build Firmware Release..."
-          curl -s -f -X POST \
-            -H "Accept: application/vnd.github+json" \
-            -H "Authorization: Bearer ${{ secrets.GITHUB_TOKEN }}" \
-            -H "X-GitHub-Api-Version: 2022-11-28" \
-            https://api.github.com/repos/${{ github.repository }}/actions/workflows/release.yml/dispatches \
-            -d '{"ref":"master","inputs":{"upload_release":"true"}}'
-          echo "已 dispatch 编译工作流"
+      # 【2026-12-20】已移除自动 dispatch：编译不再由上游同步触发。
+      # 触发条件只有两个：本地成功标记 + 06:00 定时门禁检查 / 本地成功后手动 dispatch。
 
       - name: Report merge conflicts
         if: steps.merge.outputs.merged == 'false'
@@ -151,11 +120,10 @@ jobs:
         run: |
           UP="${{ steps.check.outputs.changed }}"
           MG="${{ steps.merge.outputs.merged }}"
-          AR="${{ steps.argon.outputs.changed }}"
           if [ "$UP" = "true" ] && [ "$MG" != "true" ]; then
             echo "::warning::⚠️ 上游同步冲突，需手动处理"
-          elif [ "$UP" = "true" ] || [ "$AR" = "true" ]; then
-            echo "::notice::✅ 同步完成（上游更新=$UP / Argon主题更新=$AR），已触发固件编译"
+          elif [ "$MG" = "true" ]; then
+            echo "::notice::✅ 上游同步完成（上游更新=$UP）；按流程不触发编译，等待本地构建成功标记"
           else
-            echo "::notice::ℹ️ 上游与 Argon 主题均无更新，跳过"
+            echo "::notice::ℹ️ 上游无更新，跳过；编译仍由本地成功标记触发"
           fi
