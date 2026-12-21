@@ -1,0 +1,14 @@
+{
+  "date": "2026-12-21",
+  "status": "success",
+  "local_build": {
+    "host": "ubuntu2404",
+    "finished_at": "2026-12-21T09:43:05+08:00",
+    "profiles": "all",
+    "firmware_commit": "88a127c21a6dbb4ffbf302f1bf8ae4faa7253136",
+    "nas_package": "output/nas/2026-12-21.tar.gz",
+    "nas_sha256": "8dea909b6a0ec9010325d9217d92ff0e168c1a829e9b1192d4cd8473b43bbe63",
+    "argon_pin": "435760b1b4ae223a56acb6814718271e82d12964",
+    "argon_version": "3.2.2"
+  }
+}
