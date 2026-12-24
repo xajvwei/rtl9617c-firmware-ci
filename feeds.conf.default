@@ -6,10 +6,10 @@ src-git video https://github.com/openwrt/video.git^cad79c97f6aa54949a9a5846a8fb6
 # Track rtl9617c-packages and rtl9617c-toys main during development; replace ';main' with '^<40-char-sha>' when tagging a release.
 src-git rtl9617c https://github.com/crysister/rtl9617c-packages.git;main
 src-git rtl9617c_toys https://github.com/crysister/rtl9617c-toys.git;main
-# jerrykuku/luci-theme-argon — 自动跟随上游最新 release，不锁定具体版本。当前版本: v3.2.2
+# jerrykuku/luci-theme-argon — 自动跟随上游最新 release，不锁定具体版本。当前版本: v3.2.3
 # （版本号仅为可读标记，真正 pin 的是下一行解引用后的 commit sha）。sync-upstream.yml
 # 每次同步都会检查 .../releases/latest，发现新版即更新版本标记与 sha 并触发编译。
-src-git argon https://github.com/jerrykuku/luci-theme-argon.git^435760b1b4ae223a56acb6814718271e82d12964
+src-git argon https://github.com/jerrykuku/luci-theme-argon.git^ffddd4c3c27c55031881c7e7906f649206c4ee04
 #src-git targets https://github.com/openwrt/targets.git
 #src-git oldpackages http://git.openwrt.org/packages.git
 #src-link custom /usr/src/openwrt/custom-feed
