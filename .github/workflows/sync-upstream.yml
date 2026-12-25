@@ -1,7 +1,7 @@
 name: Sync Upstream
 # 每天北京时间 05:00 同步上游 crysister/rtl9617c-immortalwrt master 到本仓库。
 # 【流程约束 2026-12-20】本工作流只做代码同步，不再 dispatch 编译。
-# 线上编译必须等本地 192.168.20.12 构建成功并写入 build-status/<北京日期>.json 成功标记：
+# 线上编译必须等本地 192.168.20.12 构建成功并写入 build-status/<北京完成时刻YYYYMMDDHHMMSS>.json 成功标记：
 #   - 06:00 定时构建检查到当天标记才真正编译；
 #   - 本地成功后由 dispatch 立即触发，时间随本地完成时间动态前移/后移。
 # Argon pin 升级也必须先在本地验证 argon feed 索引 + 编译成功，再随代码同步线上。
