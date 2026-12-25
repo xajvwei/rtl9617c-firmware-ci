@@ -2,7 +2,7 @@ name: Build Firmware Release
 
 # 【2026-12-20 流程约束】线上构建必须以本地 192.168.20.12 构建成功为前提：
 #   - 05:00 线上同步只同步代码，不再 dispatch 编译；
-#   - 06:00 定时构建检查当天 build-status/<北京日期>.json 成功标记，无标记则跳过；
+#   - 06:00 定时构建检查当天 build-status/<北京完成时刻YYYYMMDDHHMMSS>.json 成功标记，无标记则跳过；
 #   - 本地构建成功并推 NAS 后，写入成功标记并 dispatch，构建时间随本地完成情况动态调整。
 on:
   # 每日定时构建（UTC 22:00 = 北京 06:00），仅当本地成功标记存在时才真正编译
@@ -17,7 +17,7 @@ on:
         default: ''
         type: string
       upload_release:
-        description: '构建完成后发布正式 Release（日期版本号）'
+        description: '构建完成后发布正式 Release（构建成功时刻版本号）'
         required: false
         default: 'true'
         type: choice
@@ -44,6 +44,7 @@ jobs:
     outputs:
       proceed: ${{ steps.check.outputs.proceed }}
       reason: ${{ steps.check.outputs.reason }}
+      marker_stamp: ${{ steps.check.outputs.marker_stamp }}
     steps:
       - name: Checkout master
         uses: actions/checkout@v4
@@ -58,8 +59,8 @@ jobs:
           REF: ${{ github.ref }}
         run: |
           TODAY=$(TZ='Asia/Shanghai' date +%F)
-          MARKER="build-status/${TODAY}.json"
-          echo "event=$EVENT ref=$REF today=$TODAY marker=$MARKER"
+          TODAY_COMPACT="${TODAY//-/}"
+          echo "event=$EVENT ref=$REF today=$TODAY"
           # 手动验证构建（不发布）与版本 tag 构建不受本地标记门禁约束
           if [ "$EVENT" = "workflow_dispatch" ] && [ "$UPLOAD_RELEASE" = "false" ]; then
             echo "proceed=true" >> "$GITHUB_OUTPUT"
@@ -73,28 +74,43 @@ jobs:
             echo "::notice::版本 tag 构建，跳过本地成功标记门禁"
             exit 0
           fi
-          if [ ! -f "$MARKER" ]; then
+          # 优先取当天最新 14 位北京完成时刻标记；兼容旧的日期格式标记
+          MARKER=""
+          for f in $(ls -1 build-status/${TODAY_COMPACT}[0-9][0-9][0-9][0-9][0-9][0-9].json 2>/dev/null | sort -r); do
+            MARKER="$f"
+            break
+          done
+          if [ -z "$MARKER" ] && [ -f "build-status/${TODAY}.json" ]; then
+            MARKER="build-status/${TODAY}.json"
+          fi
+          if [ -z "$MARKER" ]; then
             echo "proceed=false" >> "$GITHUB_OUTPUT"
             echo "reason=local success marker missing for $TODAY" >> "$GITHUB_OUTPUT"
-            echo "::notice::未找到本地成功标记 $MARKER，跳过本次线上构建；待本地 192.168.20.12 构建成功并推送标记后再触发"
+            echo "::notice::未找到本地成功标记 build-status/${TODAY_COMPACT}??????.json，跳过本次线上构建；待本地 192.168.20.12 构建成功并推送标记后再触发"
             exit 0
           fi
-          python3 - "$MARKER" "$TODAY" <<'PY'
+          STAMP="$(basename "$MARKER" .json)"
+          echo "marker=$MARKER stamp=$STAMP"
+          python3 - "$MARKER" "$TODAY" "$STAMP" <<'PY'
           import json, sys
-          path, today = sys.argv[1], sys.argv[2]
+          path, today, stamp = sys.argv[1], sys.argv[2], sys.argv[3]
           try:
               d = json.load(open(path, encoding="utf-8"))
           except Exception as e:
               print(f"::error::成功标记解析失败 {path}: {e}")
               sys.exit(1)
-          if d.get("status") != "success" or d.get("date") != today:
+          if d.get("status") != "success" or (d.get("date") != today and stamp[:8] != today.replace("-", "")):
               print(f"::error::成功标记无效: status={d.get('status')} date={d.get('date')} expected={today}")
+              sys.exit(1)
+          if d.get("stamp") and d["stamp"] != stamp:
+              print(f"::error::成功标记 stamp 与文件名不一致: {d['stamp']} vs {stamp}")
               sys.exit(1)
           lb = d.get("local_build", {})
           print(f"本地成功标记有效: {path} host={lb.get('host')} finished={lb.get('finished_at')} argon={lb.get('argon_version')}")
           PY
           echo "proceed=true" >> "$GITHUB_OUTPUT"
           echo "reason=local success marker verified" >> "$GITHUB_OUTPUT"
+          echo "marker_stamp=$STAMP" >> "$GITHUB_OUTPUT"
 
   build:
     name: Build ${{ matrix.display }}
@@ -596,8 +612,11 @@ jobs:
           # 固件本体
           cp -v ${TGT}/*sysupgrade.itb "$OUT/" 2>/dev/null || true
           cp -v ${TGT}/*recovery.itb "$OUT/" 2>/dev/null || true
-          # 固件文件名插入日期编号（261209 式 YYMMDD）
-          STAMP=$(TZ='Asia/Shanghai' date +%Y%m%d%H%M)
+          # 固件文件名插入构建成功时刻（北京时间 YYYYMMDDHHMMSS，与本地产物一致）
+          STAMP="${{ needs.gate.outputs.marker_stamp }}"
+          if [ -z "$STAMP" ]; then
+            STAMP=$(TZ='Asia/Shanghai' date +%Y%m%d%H%M%S)
+          fi
           for f in "$OUT"/*.itb; do
             [ -e "$f" ] || continue
             base=$(basename "$f")
@@ -649,9 +668,14 @@ jobs:
       needs.build.result != 'cancelled' &&
       inputs.upload_release != 'false'
     steps:
-      - name: Compute date stamp
+      - name: Compute build success stamp
         id: stamp
-        run: echo "stamp=$(TZ='Asia/Shanghai' date +%Y%m%d%H%M)" >> "$GITHUB_OUTPUT"
+        run: |
+          STAMP="${{ needs.gate.outputs.marker_stamp }}"
+          if [ -z "$STAMP" ]; then
+            STAMP=$(TZ='Asia/Shanghai' date +%Y%m%d%H%M%S)
+          fi
+          echo "stamp=$STAMP" >> "$GITHUB_OUTPUT"
 
       - name: Download all artifacts
         uses: actions/download-artifact@v4
@@ -695,7 +719,7 @@ jobs:
           gh release list --limit 100 --json tagName --jq '.[].tagName' | while read -r tag; do
             case "$tag" in v*) continue;; esac
             prefix="${tag:0:8}"
-            # 按日期数值比较: 早于两天前才删; 今天/昨天/前天(2天内)保留
+            # 按 tag 前 8 位日期数值比较: 早于两天前才删; 今天/昨天/前天(2天内)保留
             if [ -n "$prefix" ] && [ "$prefix" -lt "$TWO_DAYS_AGO" ]; then
               echo "Deleting stale release (>2 days): $tag"
               gh release delete "$tag" --yes 2>/dev/null || true
@@ -708,13 +732,13 @@ jobs:
         uses: softprops/action-gh-release@v2
         with:
           # v* tag → tag 名即版本号；其余（master 推送/每日同步/手动 dispatch）
-          # → 日期版本号（261209 式 YYMMDD），同天构建覆盖更新同一 Release
+          # → 构建成功时刻版本号（北京时间 YYYYMMDDHHMMSS），与本地固件/NAS 命名一致
           tag_name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('{0}', steps.stamp.outputs.stamp) }}
           name: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || format('Release {0}', steps.stamp.outputs.stamp) }}
           body: |
             ## 固件下载
-            版本号即构建日期（YYMMDD）。固件文件名格式：
-            `immortalwrt-<日期YYMMDD>-rtl9617c-generic-<设备>-<类型>.itb`
+            版本号即固件构建成功时刻（北京时间 YYYYMMDDHHMMSS）。固件文件名格式：
+            `immortalwrt-<北京时间YYYYMMDDHHMMSS>-rtl9617c-generic-<设备>-<类型>.itb`
 
             | 设备 | 文件名中的设备标识 |
             |---|---|
