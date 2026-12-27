@@ -13,6 +13,12 @@ import * as iface from 'wifi.iface';
 
 const PSK_HEX = /^[0-9a-fA-F]{64}$/;
 
+let hostapd_wnm;
+function hostapd_has_wnm() {
+	hostapd_wnm ??= !!(fs.access('/usr/sbin/hostapd', 'x') && !system('/usr/sbin/hostapd -vwnm'));
+	return hostapd_wnm;
+}
+
 function key_kind(key) {
 	const n = length(key);
 
@@ -174,7 +180,7 @@ function iface_setup(config) {
 	else
 		append('bss', config.ifname);
 
-	if (config.multicast_to_unicast || config.proxy_arp)
+	if (config.bridge && (config.multicast_to_unicast !== false || config.proxy_arp))
 		config.ap_isolate = 1;
 
 	if (config.proxy_arp)
@@ -183,6 +189,11 @@ function iface_setup(config) {
 	append('bssid', config.macaddr);
 	config.ssid2 = config.ssid;
 	config.wmm_enabled = 1;
+	set_default(config, 'uapsd_advertisement_enabled', 1);
+	if (hostapd_has_wnm())
+		set_default(config, 'bss_transition', true);
+	else
+		config.bss_transition = null;
 	append_string_vars(config, [ 'ssid2' ]);
 
 	/* vendor_elements is a single concatenated hex blob, not one per line */
@@ -193,12 +204,15 @@ function iface_setup(config) {
 		'ctrl_interface', 'ap_isolate', 'max_num_sta', 'ap_max_inactivity', 'airtime_bss_weight',
 		'airtime_bss_limit', 'airtime_sta_weight', 'bss_load_update_period', 'chan_util_avg_period',
 		'disassoc_low_ack', 'skip_inactivity_poll', 'ignore_broadcast_ssid', 'uapsd_advertisement_enabled',
-		'utf8_ssid', 'multi_ap', 'multi_ap_vlanid', 'multi_ap_profile', 'tdls_prohibit', 'bridge',
+		'utf8_ssid', 'multi_ap', 'multi_ap_vlanid', 'multi_ap_profile', 'multi_ap_client_disallow', 'tdls_prohibit', 'bridge',
 		'wds_sta', 'wds_bridge', 'snoop_iface', 'vendor_elements', 'nas_identifier', 'radius_acct_interim_interval',
-		'spp_amsdu', 'multicast_to_unicast', 'preamble', 'proxy_arp', 'per_sta_vif', 'mbo',
+		'spp_amsdu', 'preamble', 'proxy_arp', 'per_sta_vif', 'mbo',
 		'bss_transition', 'wnm_sleep_mode', 'wnm_sleep_mode_no_keys', 'qos_map_set', 'max_listen_int',
 		'dtim_period', 'wmm_enabled', 'start_disabled', 'na_mcast_to_ucast', 'no_probe_resp_if_max_sta',
 	]);
+
+	if (config.multicast_to_unicast_all)
+		append('multicast_to_unicast', 1);
 }
 
 function iface_authentication_server(config) {
@@ -278,8 +292,12 @@ function iface_auth_type(config, band, eht) {
 	if (config.own_ip_addr)
 		config.dynamic_own_ip_addr = null;
 
-	if (!config.wpa)
+	if (!config.wpa) {
 		config.wpa_disable_eapol_key_retries = null;
+		config.wpa_group_rekey = null;
+	} else {
+		set_default(config, 'wpa_group_rekey', 3600);
+	}
 
 	switch(config.auth_type) {
 	case 'none':
@@ -410,6 +428,7 @@ function iface_wps(config, band) {
 }
 
 function iface_rrm(config) {
+	set_default(config, 'ieee80211k', true);
 	set_default(config, 'rrm_neighbor_report', config.ieee80211k);
 	set_default(config, 'rrm_beacon_report', config.ieee80211k);
 
@@ -595,7 +614,7 @@ function default_group_mgmt_cipher(config) {
 	return 'AES-128-CMAC';
 }
 
-function iface_mfp(config) {
+function iface_mfp(config, phy_features) {
 	let override_mfp = config.rsn_override_mfp || config.rsn_override_mfp_2;
 
 	if ((!config.ieee80211w && !override_mfp) || config.wpa < 2) {
@@ -605,7 +624,8 @@ function iface_mfp(config) {
 
 	config.group_mgmt_cipher = config.ieee80211w_mgmt_cipher ?? default_group_mgmt_cipher(config);
 
-	set_default(config, 'beacon_prot', 1);
+	if (phy_features?.beacon_protection)
+		set_default(config, 'beacon_prot', 1);
 
 	append_vars(config, [
 		'ieee80211w', 'group_mgmt_cipher', 'beacon_prot', 'ocv',
@@ -762,7 +782,7 @@ export function generate(interface, data, config, vlans, stas, phy_features) {
 
 	iface_roaming(config);
 
-	iface_mfp(config);
+	iface_mfp(config, phy_features);
 
 	iface_transition_disable(config);
 
