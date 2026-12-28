@@ -1193,36 +1193,8 @@ jobs:
         body_path: release.txt
         files: ${{ env.FIRMWARE }}/*
 
-    - name: Delete workflow runs
-      if: (!cancelled())
-      uses: Mattraks/delete-workflow-runs@main
-      with:
-        retain_days: 0
-        keep_minimum_runs: 2
-
-    # 原来用 dev-drprasad/delete-older-releases@master，但它的 action.yml
-    # 至今还是 `using: node20` → 每次发版都吃一条 Node 20 弃用警告。
-    # 上游长期没跟进，改成 runner 自带的 gh CLI，行为等价：
-    #   keep_latest: 3  → 只留最新 3 个
-    #   delete_tags: true → --cleanup-tag 连 tag 一起删
-    - name: Remove old Releases
-      if: env.UPLOAD_RELEASE == 'true' && !cancelled()
-      env:
-        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-      run: |
-        echo "现有 release："
-        gh release list --limit 100
-        # 落文件再 while read：管道会进子 shell；且 `[ -z "$x" ] && continue`
-        # 在 bash -e 下整条返回 1 会直接杀脚本，必须写成 if。
-        gh release list --limit 100 --json tagName,createdAt \
-          --jq 'sort_by(.createdAt) | reverse | .[3:] | .[].tagName' > /tmp/old-tags.txt
-        while IFS= read -r tag; do
-          if [ -z "$tag" ]; then
-            continue
-          fi
-          echo "删除旧 release: $tag"
-          gh release delete "$tag" --yes --cleanup-tag || echo "警告：$tag 删除失败，跳过"
-        done < /tmp/old-tags.txt
+    # 【2026-12-28】已移除 Delete workflow runs 与 Remove old Releases（保留全部历史运行与 Release）。
+    # 本工作流当前也已手动停用，仅作为单机型手动构建备用。
 
     - name: Prune old Actions caches
       # 仅在编译成功（新缓存已保存完毕）后执行清理，避免失败/取消任务误删现有缓存
