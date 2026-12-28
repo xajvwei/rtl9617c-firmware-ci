@@ -48,7 +48,7 @@ jobs:
       marker_stamp: ${{ steps.check.outputs.marker_stamp }}
     steps:
       - name: Checkout master
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           fetch-depth: 1
 
@@ -171,7 +171,7 @@ jobs:
 
       - name: Checkout
         if: steps.profgate.outputs.in_scope == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
 
       - name: Free disk space
         if: steps.profgate.outputs.in_scope == 'true'
@@ -217,7 +217,7 @@ jobs:
 
       - name: Cache ccache
         if: steps.profgate.outputs.in_scope == 'true'
-        uses: actions/cache@v4
+        uses: actions/cache@v5
         with:
           path: ~/.ccache
           key: ccache-rtl9617c-${{ matrix.profile }}-${{ github.sha }}
@@ -245,7 +245,7 @@ jobs:
           PY
       - name: Checkout Argon source at pin
         if: steps.profgate.outputs.in_scope == 'true'
-        uses: actions/checkout@v4
+        uses: actions/checkout@v5
         with:
           repository: jerrykuku/luci-theme-argon
           ref: ${{ steps.argonpin.outputs.pin }}
@@ -640,7 +640,7 @@ jobs:
 
       - name: Upload build logs on failure
         if: failure() && steps.profgate.outputs.in_scope == 'true'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: buildlogs-${{ matrix.display }}
           path: |
@@ -685,7 +685,7 @@ jobs:
 
       - name: Upload paused logs (LLVM gate)
         if: success() && steps.profgate.outputs.in_scope == 'true' && steps.llvmgate.outputs.llvm_status == 'paused'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: paused-llvm-${{ matrix.display }}
           path: paused-logs/
@@ -694,7 +694,7 @@ jobs:
 
       - name: Upload artifact
         if: steps.profgate.outputs.in_scope == 'true' && steps.llvmgate.outputs.llvm_status != 'paused'
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v6
         with:
           name: firmware-${{ matrix.display }}
           path: artifact/
@@ -724,7 +724,7 @@ jobs:
           echo "stamp=$STAMP" >> "$GITHUB_OUTPUT"
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v7
         with:
           path: artifacts/
           merge-multiple: true
@@ -760,7 +760,7 @@ jobs:
 
       - name: Create Release
         if: steps.publish.outputs.has_firmware == 'true' || startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@v3
         with:
           # v* tag → tag 名即版本号；其余（master 推送/每日同步/手动 dispatch）
           # → 构建成功时刻版本号（北京时间 YYYYMMDDHHMMSS），与本地固件/NAS 命名一致
