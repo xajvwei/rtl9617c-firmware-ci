@@ -276,10 +276,11 @@ jobs:
           echo "=== argon feed 索引校验 ==="
           grep -B2 -A2 '^Package: luci-theme-argon$' feeds/argon.tmp/.packageinfo | head -6
 
-      # 【2026-12-29 长期修正】编译前秒级校验内核 WFO ABI 与 rtl9617c-wfo feed / mac80211 补丁是否配套。
-      # feeds.conf.default 中 rtl9617c 跟踪 ;main（移动分支），当 crysister/rtl9617c-packages
-      # 先于 upstream-immortalwrt 内核 ABI 升级时，make 会跑数小时后在 wfo.c 报缺 host_ops 成员。
-      # 这里与本地 192.168.20.12 的 check-abi-consistency.sh 使用同一套双向校验，不匹配立即失败。
+      # 【2026-12-29 防御性兜底】编译前秒级校验内核 WFO ABI 与 rtl9617c-wfo feed / mac80211 补丁是否配套。
+      # 主机制是 feeds.conf.default 中 rtl9617c / rtl9617c_toys 固定为 ^<sha>，由本地
+      # daily-sync-build.sh 与线上 sync-upstream.yml 通过 scripts/pin-paired-feeds.py
+      # 按内核 ABI 自动求解并原子提交；此处与本地 check-abi-consistency.sh 做最后一道拦截，
+      # 防止手工改坏 pin 后仍白跑数小时。
       - name: Preflight WFO ABI consistency
         if: steps.profgate.outputs.in_scope == 'true'
         run: |
