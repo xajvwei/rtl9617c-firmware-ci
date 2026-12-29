@@ -31,6 +31,7 @@ rtl9617c_toys 从 ;main 固定为 ^<40-char-sha>。
 """
 
 import argparse
+import base64
 import glob
 import json
 import os
@@ -131,6 +132,13 @@ class Source:
             return self._cache[key]
         if self.source == "git":
             txt = self._git(self._wfo_gitdir, "show", "%s:%s" % (wfo_sha, path), optional=True)
+            if txt is None:
+                # 本地 wfo 镜像为 shallow（scripts/feeds 检出常见情况）时，
+                # 回退到 GitHub API 按 commit 取文件（api.github.com 通常可达）。
+                d = http_get("https://api.github.com/repos/%s/contents/%s?ref=%s"
+                             % (WFO_REPO, path, wfo_sha), self.token, as_json=True)
+                if d and d.get("encoding") == "base64" and d.get("content"):
+                    txt = base64.b64decode(d["content"]).decode("utf-8", "replace")
         else:
             txt = http_get("https://raw.githubusercontent.com/%s/%s/%s" % (WFO_REPO, wfo_sha, path),
                            self.token)
