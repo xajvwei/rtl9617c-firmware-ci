@@ -276,6 +276,44 @@ jobs:
           echo "=== argon feed 索引校验 ==="
           grep -B2 -A2 '^Package: luci-theme-argon$' feeds/argon.tmp/.packageinfo | head -6
 
+      # 【2026-12-29 长期修正】编译前秒级校验内核 WFO ABI 与 rtl9617c-wfo feed / mac80211 补丁是否配套。
+      # feeds.conf.default 中 rtl9617c 跟踪 ;main（移动分支），当 crysister/rtl9617c-packages
+      # 先于 upstream-immortalwrt 内核 ABI 升级时，make 会跑数小时后在 wfo.c 报缺 host_ops 成员。
+      # 这里与本地 192.168.20.12 的 check-abi-consistency.sh 使用同一套双向校验，不匹配立即失败。
+      - name: Preflight WFO ABI consistency
+        if: steps.profgate.outputs.in_scope == 'true'
+        run: |
+          python3 - <<'PY'
+          import glob, re, sys
+          hdr = "target/linux/taurus/files-6.18/include/linux/rtl9617c-wfo.h"
+          s = open(hdr, encoding="utf-8", errors="replace").read()
+          m = re.search(r"struct rtl9617c_wfo_host_ops\s*\{(.*?)\n\};", s, re.S)
+          if not m:
+              sys.exit("::error::WFO ABI preflight: 未找到 struct rtl9617c_wfo_host_ops")
+          body = m.group(1)
+          members = set(re.findall(r"\(\*(\w+)\)\s*\(", body)) | set(re.findall(r"^\s*(\w+)\s*;", body, re.M))
+          abi = re.search(r"#define\s+RTL9617C_WFO_ABI_VERSION\s+(\S+)", s)
+          abi = abi.group(1) if abi else "unknown"
+          feed_files = sorted(glob.glob("feeds/rtl9617c/rtl9617c-wfo/kmod/*.[ch]"))
+          feed_used = set()
+          for f in feed_files:
+              feed_used |= set(re.findall(r"host_ops->(\w+)", open(f, encoding="utf-8", errors="replace").read()))
+          patch_members = set()
+          for f in sorted(glob.glob("package/kernel/mac80211/patches/rtl/*wfo*.patch")):
+              patch_members |= set(re.findall(r"^\+\s*\.(\w+)\s*=\s*rtw89_wfo_host_", open(f, encoding="utf-8", errors="replace").read(), re.M))
+          print(f"WFO ABI preflight: ABI={abi}, header ops={len(members)}, feed uses={len(feed_used)}, kernel patches assign={len(patch_members)}")
+          missing_feed = sorted(feed_used - members)
+          missing_patch = sorted(patch_members - members)
+          if missing_feed or missing_patch:
+              if missing_feed:
+                  print("::error::WFO ABI 不匹配: rtl9617c-wfo feed 使用但内核头缺失: " + ", ".join(missing_feed))
+              if missing_patch:
+                  print("::error::WFO ABI 不匹配: mac80211 补丁赋值但内核头缺失: " + ", ".join(missing_patch))
+              print("::error::内核 ABI 与 rtl9617c-packages feed 半边升级；请先同步 upstream-immortalwrt 与 rtl9617c-packages 的配对提交")
+              sys.exit(1)
+          print("WFO ABI preflight: OK")
+          PY
+
       # 【2026-12-28 线下验证】修复上游 feeds 的 Kconfig 递归依赖，与本地 07-fix-kconfig-cycles.sh 完全一致。
       # 必须在 feeds update/install 之后、make defconfig 之前执行；幂等。
       # 1) video/qt5base Config.in: BUILD_qt5base-gui_* / OpenGL choice 依赖 PACKAGE_qt5base-*，

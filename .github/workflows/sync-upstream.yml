@@ -64,6 +64,43 @@ jobs:
             echo "merged=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # 【2026-12-29 长期修正】feeds.conf.default 中 rtl9617c 跟踪 ;main（移动分支），
+      # 若 rtl9617c-packages 与 upstream-immortalwrt 的内核 WFO ABI 半边升级，
+      # 会把不可编译的 master 推给线上 release.yml。合并后、推送前先校验 ABI 配套，
+      # 不一致则 abort 本次合并并报错，避免相同问题在线上复现。
+      - name: Verify WFO ABI consistency with rtl9617c-packages main
+        if: steps.merge.outputs.merged == 'true'
+        run: |
+          if python3 - <<'PY'
+          import re, sys, urllib.request
+          hdr = "target/linux/taurus/files-6.18/include/linux/rtl9617c-wfo.h"
+          s = open(hdr, encoding="utf-8", errors="replace").read()
+          m = re.search(r"struct rtl9617c_wfo_host_ops\s*\{(.*?)\n\};", s, re.S)
+          if not m:
+              sys.exit("::error::WFO ABI preflight: 未找到 struct rtl9617c_wfo_host_ops")
+          body = m.group(1)
+          members = set(re.findall(r"\(\*(\w+)\)\s*\(", body)) | set(re.findall(r"^\s*(\w+)\s*;", body, re.M))
+          abi = re.search(r"#define\s+RTL9617C_WFO_ABI_VERSION\s+(\S+)", s)
+          abi = abi.group(1) if abi else "unknown"
+          url = "https://raw.githubusercontent.com/crysister/rtl9617c-packages/main/rtl9617c-wfo/kmod/wfo.c"
+          wfo = urllib.request.urlopen(url, timeout=30).read().decode("utf-8", "replace")
+          used = set(re.findall(r"host_ops->(\w+)", wfo))
+          missing = sorted(used - members)
+          print(f"WFO ABI preflight: ABI={abi}, header ops={len(members)}, rtl9617c-packages main uses={len(used)}")
+          if missing:
+              print("::error::WFO ABI 不匹配: rtl9617c-packages main 使用但内核头缺失: " + ", ".join(missing))
+              print("::error::上游内核 ABI 与 rtl9617c-packages 尚未配对，拒绝推送 master")
+              sys.exit(1)
+          print("WFO ABI preflight: OK")
+          PY
+          then
+            echo "WFO ABI preflight passed"
+          else
+            # 校验失败则撤销本次合并，保持线上 master 干净
+            git merge --abort || true
+            exit 1
+          fi
+
       - name: Check Argon upstream pin (report only)
         id: argon
         env:
