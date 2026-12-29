@@ -52,7 +52,7 @@ make -j$(nproc)
 
 ## Flashing & Recovery
 
-Each device builds two FIT images under `bin/targets/taurus/generic/`:
+Each device builds two FIT images under `bin/targets/rtl9617c/generic/`:
 
 - `*-initramfs-recovery.itb`: RAM-bootable recovery image (load via U-Boot TFTP `bootm`).
 - `*-squashfs-sysupgrade.itb`: Production FIT sysupgrade image with `fitblk` metadata verification (`sysupgrade -T <image.itb>` before flashing).

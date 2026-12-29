@@ -33,8 +33,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  # 2026-12-22 起 target/linux/rtl9617c 已改名为 target/linux/taurus (BOARD:=taurus)
-  BOARD: taurus
+  # target 名称统一为 rtl9617c/generic（上游 taurus 命名已归一）
+  BOARD: rtl9617c
   SUBTARGET: generic
 
 jobs:
@@ -286,7 +286,7 @@ jobs:
         run: |
           python3 - <<'PY'
           import glob, re, sys
-          hdr = "target/linux/taurus/files-6.18/include/linux/rtl9617c-wfo.h"
+          hdr = "target/linux/rtl9617c/files-6.18/include/linux/rtl9617c-wfo.h"
           s = open(hdr, encoding="utf-8", errors="replace").read()
           m = re.search(r"struct rtl9617c_wfo_host_ops\s*\{(.*?)\n\};", s, re.S)
           if not m:
@@ -808,7 +808,7 @@ jobs:
           body: |
             ## 固件下载
             版本号即固件构建成功时刻（北京时间 YYYYMMDDHHMMSS）。固件文件名格式：
-            `immortalwrt-<北京时间YYYYMMDDHHMMSS>-taurus-generic-<设备>-<类型>.itb`
+            `immortalwrt-<北京时间YYYYMMDDHHMMSS>-rtl9617c-generic-<设备>-<类型>.itb`
 
             | 设备 | 文件名中的设备标识 |
             |---|---|

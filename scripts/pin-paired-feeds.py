@@ -45,7 +45,7 @@ import urllib.request
 PACKAGES_REPO = "crysister/rtl9617c-packages"
 WFO_REPO = "crysister/rtl9617c-wfo"
 TOYS_REPO = "crysister/rtl9617c-toys"
-HDR_REL = "target/linux/taurus/files-6.18/include/linux/rtl9617c-wfo.h"
+HDR_REL = "target/linux/rtl9617c/files-6.18/include/linux/rtl9617c-wfo.h"
 UA = "pin-paired-feeds/2.0"
 
 

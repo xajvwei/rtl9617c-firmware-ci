@@ -64,6 +64,19 @@ jobs:
             echo "merged=false" >> "$GITHUB_OUTPUT"
           fi
 
+      # 上游 2026-12-22 将 target 改名为 taurus；本仓库统一保持 rtl9617c/generic，
+      # 每次合并 upstream 后幂等归一化目标名称，确保固件 /etc/openwrt_release 与文件名不含 taurus。
+      - name: Normalize target name to rtl9617c
+        id: normalize
+        run: |
+          bash scripts/normalize-target-name.sh
+          if ! git diff --quiet HEAD; then
+            git add -u
+            git add scripts/normalize-target-name.sh target/linux/rtl9617c configs/rtl9617c.config 2>/dev/null || true
+            git commit -m "chore(ci): keep OpenWrt target name as rtl9617c/generic"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+
       # 【2026-12-29 根本修正】不再只做"报错拦截"：合并 upstream 后，以内核 WFO ABI
       # 为唯一事实来源，自动求解最新兼容的 rtl9617c-wfo / rtl9617c-packages commit，
       # 把 feeds.conf.default 的 rtl9617c / rtl9617c_toys 固定为 ^<sha>。
@@ -126,7 +139,7 @@ jobs:
           PY
 
       - name: Push synced master
-        if: steps.merge.outputs.merged == 'true' || steps.pins.outputs.changed == 'true'
+        if: steps.merge.outputs.merged == 'true' || steps.normalize.outputs.changed == 'true' || steps.pins.outputs.changed == 'true'
         run: git push origin master
 
       # 【2026-12-20】已移除自动 dispatch：编译不再由上游同步触发。

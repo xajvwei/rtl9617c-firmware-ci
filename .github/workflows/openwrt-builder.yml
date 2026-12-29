@@ -21,10 +21,10 @@ on:
       soc:
         description: 'SoC 平台'
         required: true
-        default: 'taurus'
+        default: 'rtl9617c'
         type: choice
         options:
-          - taurus
+          - rtl9617c
       profile:
         description: '机型（常用机型直接选；all=全部机型）'
         required: true
@@ -231,8 +231,8 @@ jobs:
         echo "=========================================="
         # 机型必须属于所选 SoC，否则后面 defconfig 会静默剔除 TARGET_DEVICE
         case "${SOC}" in
-          taurus|rtl9617c) ALLOWED="youhua_pt1500_h10_2p5g youhua_pt1500_h01_2p5g youhua_pt1570_h10_cu_2p5g youhua_pt1570_h10_ct_2p5g tianyi_tyfza1_2p5g tianyi_tyfca1_2p5g youhua_pt1570_r10_4ge tianyi_tyfza1_4ge tianyi_tyfza1_2p5g_asic tianyi_tyfza1_4ge_asic all" ;;
-          *) echo "::error::未知 SoC: ${SOC}（只支持 taurus）"; exit 1 ;;
+          rtl9617c|taurus) ALLOWED="youhua_pt1500_h10_2p5g youhua_pt1500_h01_2p5g youhua_pt1570_h10_cu_2p5g youhua_pt1570_h10_ct_2p5g tianyi_tyfza1_2p5g tianyi_tyfca1_2p5g youhua_pt1570_r10_4ge tianyi_tyfza1_4ge tianyi_tyfza1_2p5g_asic tianyi_tyfza1_4ge_asic all" ;;
+          *) echo "::error::未知 SoC: ${SOC}（只支持 rtl9617c）"; exit 1 ;;
         esac
         ok=0
         for d in $ALLOWED; do [ "$d" = "${PROFILE}" ] && ok=1 && break; done
@@ -317,7 +317,7 @@ jobs:
           elif [ -e "configs/${SOC}.config" ]; then
             CFG="configs/${SOC}.config"
           else
-            CFG="configs/taurus.config"
+            CFG="configs/rtl9617c.config"
           fi
         elif [ -n "$CONFIG_NAME" ]; then
           CFG="$CONFIG_NAME"
@@ -440,8 +440,8 @@ jobs:
         sed -i -E "/^CONFIG_TARGET_PER_DEVICE_ROOTFS|^# CONFIG_TARGET_PER_DEVICE_ROOTFS/d" .config
 
         {
-          echo "CONFIG_TARGET_taurus=y"
-          echo "CONFIG_TARGET_taurus_generic=y"
+          echo "CONFIG_TARGET_rtl9617c=y"
+          echo "CONFIG_TARGET_rtl9617c_generic=y"
           if [ "${PROFILE}" = "all" ]; then
             echo "CONFIG_TARGET_ALL_PROFILES=y"
             echo "CONFIG_TARGET_MULTI_PROFILE=y"
@@ -451,9 +451,9 @@ jobs:
             echo "CONFIG_TARGET_MULTI_PROFILE=y"
             echo "CONFIG_TARGET_PER_DEVICE_ROOTFS=y"
             # (B) 里只勾这一台
-            echo "CONFIG_TARGET_DEVICE_taurus_generic_DEVICE_${PROFILE}=y"
+            echo "CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_${PROFILE}=y"
             # 清空 per-device 的包覆盖，让 image/Makefile 的 DEVICE_PACKAGES 原样生效
-            echo "CONFIG_TARGET_DEVICE_PACKAGES_taurus_generic_DEVICE_${PROFILE}=\"\""
+            echo "CONFIG_TARGET_DEVICE_PACKAGES_rtl9617c_generic_DEVICE_${PROFILE}=\"\""
           fi
         } >> .config
 
@@ -491,8 +491,8 @@ jobs:
         # 重复会让 kconfig 按「最后一个生效」，含义完全不可控。
         echo "--- 追加后符号唯一性检查 ---"
         for sym in \
-          "CONFIG_TARGET_taurus" \
-          "CONFIG_TARGET_taurus_generic"
+          "CONFIG_TARGET_rtl9617c" \
+          "CONFIG_TARGET_rtl9617c_generic"
         do
           n=$(grep -cE "^${sym}=" .config || true)
           echo "  ${sym} = ${n} 处"
@@ -503,7 +503,7 @@ jobs:
           fi
         done
 
-        echo "✅ 已锁定 target: taurus/generic  device: ${PROFILE}"
+        echo "✅ 已锁定 target: rtl9617c/generic  device: ${PROFILE}"
         # defconfig 输出留档：后面要检查有没有 choice state 冲突。
         # `set -e` 下用 || 显式处理，避免失败被吞掉。
         DC_LOG="${RUNNER_TEMP}/defconfig.log"
@@ -566,17 +566,17 @@ jobs:
           fi
 
           # 单机型在 MULTI_PROFILE=y 下由 (B) 决定编哪台。
-          if ! grep -q "^CONFIG_TARGET_DEVICE_taurus_generic_DEVICE_${PROFILE}=y" .config; then
-            echo "::error::设备没被选中: CONFIG_TARGET_DEVICE_taurus_generic_DEVICE_${PROFILE}=y"
+          if ! grep -q "^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_${PROFILE}=y" .config; then
+            echo "::error::设备没被选中: CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_${PROFILE}=y"
             echo "::error::实际勾中的设备:"
             grep -oE "^CONFIG_TARGET_DEVICE_taurus_[A-Za-z0-9]+_DEVICE_[A-Za-z0-9_.-]+=y" .config \
               | sed 's/^/::error::  /' || true
-            echo "::error::上面没有输出时，多半是 PROFILE 名与 target/linux/taurus/image/Makefile 里 define Device/<name> 不一致"
+            echo "::error::上面没有输出时，多半是 PROFILE 名与 target/linux/rtl9617c/image/Makefile 里 define Device/<name> 不一致"
             exit 1
           fi
 
           # 反向校验：只允许这一台。多勾了会一起编，白烧 runner。
-          EXTRA=$(grep -oE "^CONFIG_TARGET_DEVICE_taurus_generic_DEVICE_[A-Za-z0-9_.-]+=y" .config \
+          EXTRA=$(grep -oE "^CONFIG_TARGET_DEVICE_rtl9617c_generic_DEVICE_[A-Za-z0-9_.-]+=y" .config \
             | sed 's/.*_DEVICE_//; s/=y$//' | grep -vx "${PROFILE}" || true)
           if [ -n "${EXTRA}" ]; then
             echo "::error::除 ${PROFILE} 外还勾中了: ${EXTRA}（会被一起编进固件）"
@@ -1172,7 +1172,7 @@ jobs:
       id: tag
       if: steps.compile.outputs.status == 'success' && env.UPLOAD_RELEASE == 'true' && !cancelled()
       run: |
-        echo "release_tag=taurus-$(date +"%Y.%m.%d-%H%M")" >> "$GITHUB_OUTPUT"
+        echo "release_tag=rtl9617c-$(date +"%Y.%m.%d-%H%M")" >> "$GITHUB_OUTPUT"
         {
           echo "Realtek Taurus ImmortalWrt ${SOC} / ${PROFILE}"
           echo ""
